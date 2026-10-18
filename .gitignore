@@ -69,6 +69,7 @@ web_modules/
 .env
 .env.*
 !.env.example
+!.env.test.example
 
 # parcel-bundler cache (https://parceljs.org/)
 .cache
@@ -147,3 +148,24 @@ vite.config.ts.timestamp-*
 
 # Turbo Repo
 .turbo
+
+# Prisma Client is generated from the checked-in schema.
+apps/api/src/generated/
+
+# Browser test output can contain cookies, request headers, and screenshots.
+playwright-report/
+test-results/
+blob-report/
+playwright/.cache/
+
+# Local private keys and database exports.
+*.pem
+*.key
+*.p12
+*.pfx
+*.dump
+*.backup
+id_rsa
+id_ed25519
+/backups/
+/pgdata/

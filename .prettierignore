@@ -4,3 +4,7 @@ coverage/
 .cache/
 package-lock.json
 LICENSE
+apps/api/src/generated/
+playwright-report/
+test-results/
+blob-report/

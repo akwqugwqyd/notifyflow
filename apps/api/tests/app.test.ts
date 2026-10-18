@@ -21,6 +21,27 @@ describe('GET /health', () => {
 });
 
 describe('request handling', () => {
+  it('redacts API keys mistakenly placed in request paths', async () => {
+    const key = `nf_${'a'.repeat(64)}`;
+    await request(app).get(`/unknown/${key}`).expect(404);
+    const output = JSON.stringify(vi.mocked(console.info).mock.calls);
+    expect(output).not.toContain(key);
+    expect(output).toContain('[REDACTED]');
+  });
+  it('logs the complete mounted route without query parameters', async () => {
+    await request(app)
+      .get('/api/v1/notifications/not-a-uuid?token=secret')
+      .expect(401);
+
+    expect(console.info).toHaveBeenCalledOnce();
+    const entry = vi.mocked(console.info).mock.calls[0]?.[0] as string;
+    expect(JSON.parse(entry)).toMatchObject({
+      method: 'GET',
+      path: '/api/v1/notifications/not-a-uuid',
+      statusCode: 401,
+    });
+  });
+
   it('returns a JSON 404 for unknown routes', async () => {
     const response = await request(app)
       .get('/does-not-exist')

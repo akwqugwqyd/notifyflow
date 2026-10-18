@@ -3,12 +3,60 @@ import { errorHandler } from './middleware/error-handler.js';
 import { notFound } from './middleware/not-found.js';
 import { requestLogger } from './middleware/request-logger.js';
 import { healthRouter } from './routes/health.js';
+import { createNotificationRepository } from './repositories/notification-repository.js';
+import { createNotificationRouter } from './routes/notifications.js';
+import { createNotificationService } from './services/notification-service.js';
+import {
+  createResendProvider,
+  type EmailProvider,
+} from './services/email-provider.js';
+import { getDatabase } from './database.js';
+import type { PrismaClient } from './generated/prisma/client.js';
+import { createAuth } from './middleware/auth.js';
+import { readAdminConfig, type AdminConfig } from './config.js';
+import { createManagementRouter } from './routes/management.js';
+import { createManagementRepository } from './repositories/management-repository.js';
 
-export const app = express();
-
-app.disable('x-powered-by');
-app.use(requestLogger);
-app.use(express.json({ limit: '100kb' }));
-app.use(healthRouter);
-app.use(notFound);
-app.use(errorHandler);
+export function createApp(
+  options: {
+    getClient?: () => PrismaClient;
+    provider?: EmailProvider;
+    getAdminConfig?: () => AdminConfig;
+  } = {},
+) {
+  const getClient = options.getClient ?? getDatabase;
+  const app = express();
+  const auth = createAuth(getClient, options.getAdminConfig ?? readAdminConfig);
+  app.disable('x-powered-by');
+  app.use(requestLogger);
+  app.use((_req, res, next) => {
+    res.set({
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'no-referrer',
+      'X-Frame-Options': 'DENY',
+    });
+    next();
+  });
+  app.use(express.json({ limit: '100kb' }));
+  app.use(healthRouter);
+  app.use(
+    '/api',
+    createManagementRouter(createManagementRepository(getClient), auth),
+  );
+  app.use(
+    '/api/v1/notifications',
+    auth.authenticate,
+    auth.requireOrganization,
+    createNotificationRouter(
+      createNotificationService(
+        createNotificationRepository(getClient),
+        options.provider ?? createResendProvider(),
+      ),
+    ),
+  );
+  app.use(notFound);
+  app.use(errorHandler);
+  return app;
+}
+export const app = createApp();

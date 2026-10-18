@@ -25,3 +25,36 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run format:check
+
+  database-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: notifyflow_ci
+          # Ephemeral local CI service only; this is not a deployed credential.
+          POSTGRES_PASSWORD: ${{ github.run_id }}_${{ github.run_attempt }}_local_ci
+          POSTGRES_DB: notifyflow_ci_test
+        ports:
+          - '127.0.0.1:5432:5432'
+        options: >-
+          --health-cmd "pg_isready -U notifyflow_ci -d notifyflow_ci_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql://notifyflow_ci:${{ github.run_id }}_${{ github.run_attempt }}_local_ci@127.0.0.1:5432/notifyflow_ci_test
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run test:integration
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e
