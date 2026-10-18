@@ -7,14 +7,32 @@
     "node": ">=24 <25"
   },
   "scripts": {
+    "admin:setup": "tsx scripts/setup-admin.ts",
     "dev": "tsx watch --env-file-if-exists=.env src/server.ts",
+    "prebuild": "npm run db:generate",
     "build": "tsc -p tsconfig.build.json",
     "start": "node --env-file-if-exists=.env dist/server.js",
+    "pretypecheck": "npm run db:generate",
     "typecheck": "tsc --noEmit",
+    "predev": "npm run db:generate",
+    "pretest": "npm run db:generate",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "npm run db:generate && vitest",
+    "db:generate": "prisma generate",
+    "db:migrate": "prisma migrate dev",
+    "db:deploy": "prisma migrate deploy",
+    "db:check": "tsx --env-file-if-exists=.env scripts/check-database.ts",
+    "test:integration": "npm run db:generate && tsx --env-file-if-exists=.env.test scripts/test-database.ts",
+    "test:e2e": "npm run db:generate && tsx --env-file-if-exists=.env.test scripts/test-database.ts --browser"
   },
   "dependencies": {
-    "express": "^5.1.0"
+    "express": "^5.1.0",
+    "@prisma/client": "7.10.1",
+    "@prisma/adapter-pg": "7.10.1",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "prisma": "7.10.1",
+    "@types/pg": "^8.0.0"
   }
 }

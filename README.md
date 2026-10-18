@@ -1,178 +1,247 @@
 # NotifyFlow
 
-NotifyFlow is a notification delivery platform intended to give businesses one
-API for email, in-app notifications, and webhooks. Its long-term goals are reliable
-delivery, clear delivery status, and the ability to grow into asynchronous processing.
+NotifyFlow is a locally runnable transactional email MVP. External applications
+use organization API keys; administrators use a React dashboard to send emails,
+inspect attempts, manage organizations, templates and credentials.
 
-**Current scope: Issue #1, Project Foundation & Architecture.** The API serves
-`GET /health`; notification delivery and persistence are not implemented.
-The [requirements](docs/requirements.md) and [architecture](docs/architecture.md)
-are initial proposals. Product scope and service-level targets require approval.
+## Features and stack
 
-## Technology stack
+Node.js 24 LTS, TypeScript strict mode, Express 5, PostgreSQL 17, Prisma 7,
+React 19, Vite, Tailwind CSS, Zod, Vitest, Supertest, React Testing Library,
+and Playwright. One npm-workspaces lockfile and one modular-monolith API.
 
-| Stage                      | Technologies                                                   |
-| -------------------------- | -------------------------------------------------------------- |
-| Implemented                | Node.js 24 LTS, TypeScript (strict), Express 5, npm workspaces |
-| Development and quality    | tsx, ESLint, Prettier, Vitest, Supertest                       |
-| Next phase, not configured | PostgreSQL, Prisma                                             |
-| Later, not implemented     | React + TypeScript, Kafka, Redis, Docker                       |
+- Organization isolation and revocable, hashed API keys with one-time raw display.
+- Expiring HTTP-only administrator sessions with CSRF and origin protection.
+- EMAIL creation, paginated/filterable history, details and real dashboard counts.
+- Concurrent idempotency, synchronous Resend requests, and persisted attempts.
+- Reusable plain text templates and a responsive administration dashboard.
 
-Express is the only direct runtime dependency. Node loads local environment files
-without a separate dotenv package. Shared development tools live at the workspace
-root; each application owns its runtime dependencies.
+```mermaid
+flowchart LR
+  Dashboard[React :5173] --> Proxy[Vite /api proxy]
+  Proxy --> API[Express :3000]
+  Client[External client + organization API key] --> API
+  API --> DB[(PostgreSQL 17 :5432)]
+  API --> Resend[Resend HTTPS API]
+```
 
-## Folder structure
+## Repository
 
 ```text
-notifyflow/
-├── apps/
-│   ├── api/
-│   │   ├── src/
-│   │   │   ├── app.ts                 # Express configuration, no listening socket
-│   │   │   ├── server.ts              # Configuration, listening, shutdown
-│   │   │   ├── config.ts              # Validated startup port
-│   │   │   ├── routes/                # HTTP method and path mapping
-│   │   │   ├── controllers/           # HTTP responses
-│   │   │   ├── services/              # Reserved for future business logic
-│   │   │   ├── repositories/          # Reserved for future data access
-│   │   │   └── middleware/            # Logging, 404s, centralized errors
-│   │   ├── tests/                     # HTTP behavior, errors, configuration
-│   │   ├── package.json
-│   │   ├── tsconfig.json              # Checks source, tests, test configuration
-│   │   ├── tsconfig.build.json        # Emits application source only
-│   │   ├── vitest.config.ts
-│   │   └── .env.example
-│   └── web/                          # Reserved; no frontend
-├── docs/
-│   ├── requirements.md
-│   ├── architecture.md
-│   └── decisions/001-initial-architecture.md
-├── infra/                            # Reserved; no infrastructure configured
-├── .github/workflows/ci.yml
-├── package.json                      # Workspace commands and shared tooling
-├── package-lock.json                 # Reproducible dependency resolution
-├── eslint.config.js
-├── .prettierrc.json
-├── .prettierignore
-├── .nvmrc
-├── .gitignore
-├── LICENSE
-└── README.md
+apps/api/src/         Express routes, controllers, services, repositories, auth
+apps/api/prisma/      Schema and versioned migrations
+apps/api/tests/       Database-free, PostgreSQL integration and browser tests
+apps/api/scripts/     Database checks, guarded test runner, admin setup
+apps/web/src/         React dashboard, typed API client and page components
+apps/web/tests/       React Testing Library tests
+infra/               PostgreSQL-only Docker Compose
+docs/                Requirements, architecture, API reference and ADRs
+.github/workflows/   Quality and real PostgreSQL/browser CI checks
 ```
 
-Empty reserved directories contain only `.gitkeep` because Git tracks files, not
-empty directories. They contain no speculative implementations.
+## Prerequisites and installation
 
-## Local setup
+Install Node 24 LTS, npm 11, and Docker Desktop with its Linux engine running.
+On Windows, use npm.cmd if PowerShell blocks npm.ps1. Commands below run from
+the repository root. Existing configured environments/dependencies can be reused.
 
-Install Node.js **24.x** and npm **11 or newer**, then run these commands from the
-repository root (`notifyflow/`). `.nvmrc` records the supported Node major version;
-if you use a version manager, select that version before installing dependencies.
+```powershell
+cd notifyflow
+npm.cmd ci
 
-```sh
-node --version
-npm ci
+# Copy templates only when the local file does not already exist.
+if (!(Test-Path infra/.env)) { Copy-Item infra/.env.example infra/.env }
+if (!(Test-Path apps/api/.env)) { Copy-Item apps/api/.env.example apps/api/.env }
+if (!(Test-Path apps/api/.env.test)) { Copy-Item apps/api/.env.test.example apps/api/.env.test }
 ```
 
-Optionally copy the environment template:
+Edit placeholders before starting the database. Use distinct development/test
+passwords. Changing POSTGRES_PASSWORD does not rotate a database initialized
+in an existing volume; preserve existing working credentials.
 
-```sh
-cp apps/api/.env.example apps/api/.env
+## Environment configuration
+
+| File               | Variables                                                                        | Purpose                                                                        |
+| ------------------ | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| infra/.env         | POSTGRES_USER, POSTGRES_PASSWORD, POSTGRES_DB, POSTGRES_PORT                     | Development PostgreSQL, default port 5432                                      |
+| infra/.env         | TEST_POSTGRES_USER, TEST_POSTGRES_PASSWORD, TEST_POSTGRES_DB, TEST_POSTGRES_PORT | Isolated test PostgreSQL, default port 5433                                    |
+| apps/api/.env      | DATABASE_URL                                                                     | PostgreSQL URL matching development credentials; URL-encode special characters |
+| apps/api/.env      | PORT=3000, NODE_ENV=development                                                  | Local backend                                                                  |
+| apps/api/.env      | APP_ORIGIN=http://127.0.0.1:5173                                                 | Exact dashboard origin, no trailing slash                                      |
+| apps/api/.env      | ADMIN_PASSWORD_HASH                                                              | Salted scrypt hash generated by admin:setup                                    |
+| apps/api/.env      | RESEND_API_KEY, EMAIL_FROM                                                       | Backend-only provider credentials and sender                                   |
+| apps/api/.env.test | TEST_DATABASE_URL                                                                | Dedicated database whose name ends in _test                                    |
+
+The frontend needs no secrets or .env file. It calls relative /api URLs through
+Vite's proxy to 127.0.0.1:3000. If changing the API port, update that proxy target
+using the server-only API_PROXY_TARGET environment variable. Use 127.0.0.1
+consistently rather than mixing localhost and 127.0.0.1.
+
+## Database and administrator setup
+
+```powershell
+npm.cmd run db:up
+npm.cmd run db:deploy
+npm.cmd run db:check
+npm.cmd run admin:setup
 ```
 
-In PowerShell, use `Copy-Item apps/api/.env.example apps/api/.env`. If PowerShell
-blocks `npm.ps1`, use `npm.cmd` in place of `npm` for all commands.
+admin:setup generates a strong random password, prints it once to your terminal,
+and stores only its scrypt hash in the ignored API .env. Save the displayed
+password in your password manager. It does not overwrite an existing account.
+To replace a forgotten password, run npm.cmd run admin:setup -- --replace and
+restart the backend. Existing browser sessions then fail the credential-version
+check. NOTIFYFLOW_ADMIN_PASSWORD can optionally supply a 16..256-character password
+to the setup process; remove it from your shell afterward. Never put it in Vite.
 
-| Variable   | Default                           | Purpose                                           |
-| ---------- | --------------------------------- | ------------------------------------------------- |
-| `PORT`     | `3000`                            | TCP port; must be an integer from 1 through 65535 |
-| `NODE_ENV` | Express defaults to `development` | Set `production` in a deployed environment        |
+db:deploy applies existing versioned migrations without generating new ones.
+The MVP migration preserves legacy notification UUIDs/content under a Legacy
+local data organization. It does not send those existing records. Never use
+prisma db push or reset the database for normal setup. After changing the schema,
+use npm.cmd run db:migrate -- --name describe_change and review the generated SQL.
+Prisma Client generation is included in dev/build/typecheck/test scripts.
 
-Development and start scripts load `apps/api/.env` when it exists. Existing process
-environment values take precedence. The file is optional and ignored by Git;
-keep actual secrets out of source control. A copied template sets
-`NODE_ENV=development`, so set `NODE_ENV=production` in the process environment for
-a production run. No database, provider credentials, or other services are needed.
+## Start backend and frontend
 
-```sh
-npm run dev
+Terminal 1:
+
+```powershell
+npm.cmd run dev:api
 ```
 
-The default URL is `http://localhost:3000/health`:
+Terminal 2, from the same repository root:
 
-```json
-{
-  "status": "ok",
-  "service": "notifyflow-api"
+```powershell
+npm.cmd run dev:web
+```
+
+Open **http://127.0.0.1:5173** and sign in with the generated admin password.
+The API runs at **http://127.0.0.1:3000**, with public GET /health.
+Keep both terminals open. Avoid starting a second API if one already occupies 3000.
+Use Ctrl+C in its terminal to stop a foreground process.
+
+For compiled builds: npm.cmd run build builds both apps. npm.cmd start runs the
+compiled API (build first). Vite development proxying is the supported local
+dashboard setup; production static hosting/reverse proxies are not configured.
+
+## Email provider setup
+
+1. Create a Resend account and API key.
+2. Put RESEND_API_KEY and EMAIL_FROM only in apps/api/.env; restart the backend.
+3. For initial testing, use onboarding@resend.dev as sender and your Resend account's
+   own verified recipient address. To send to other real recipients, verify a domain
+   and use an authorized sender for it.
+4. Sign into the dashboard, create/select an organization, optionally create a
+   template, and submit a notification. Inspect its details and delivery attempt.
+
+See [Resend testing restrictions](https://resend.com/docs/knowledge-base/403-error-resend-dev-domain)
+and [send API](https://resend.com/docs/api-reference/emails/send-email).
+
+Without credentials, requests are persisted as FAILED with PROVIDER_NOT_CONFIGURED;
+they are not falsely reported as sent. Automated tests always mock external delivery.
+SENT means provider accepted the request; it does not confirm inbox delivery.
+
+A timeout/network error records PROVIDER_OUTCOME_UNKNOWN and FAILED, with acceptance
+unknown. No automatic retry occurs. Inspect Resend before deciding on a new send.
+The stable notification UUID is used as the provider idempotency key; Resend's
+[documented idempotency window](https://resend.com/docs/dashboard/emails/idempotency-keys)
+does not replace durable application idempotency.
+
+## Manual workflow and API testing
+
+In the dashboard:
+
+1. Create an organization and confirm it is selected in the header.
+2. Generate an API key, copy it once, and dismiss it.
+3. Create a reusable template.
+4. Send a notification with that template; open its details and attempt history.
+5. Inspect the Overview counts and filter History by status/channel.
+6. Revoke the key and confirm external requests with it return 401.
+7. Switch organizations and verify each has separate data.
+
+External API example in PowerShell (replace the key locally; do not commit it):
+
+```powershell
+$base = 'http://127.0.0.1:3000'
+$headers = @{
+    Authorization = 'Bearer YOUR_NEW_ORGANIZATION_API_KEY'
+    'Idempotency-Key' = 'local-example-1'
 }
+Invoke-RestMethod "$base/health"
+$body = @{
+    recipient = 'your-verified-recipient@example.com'
+    subject = 'Local test'
+    message = 'Hello from NotifyFlow'
+    channel = 'EMAIL'
+} | ConvertTo-Json
+
+$created = Invoke-RestMethod -Method Post -Uri "$base/api/v1/notifications" -Headers $headers -ContentType 'application/json' -Body $body
+$created.data | Format-List
+Invoke-RestMethod "$base/api/v1/notifications/$($created.data.id)" -Headers $headers
+Invoke-RestMethod "$base/api/v1/notifications?page=1&limit=20&channel=EMAIL" -Headers $headers
 ```
 
-Use a browser, `curl http://localhost:3000/health`, or PowerShell's
-`Invoke-RestMethod http://localhost:3000/health` to check the response.
+POST returns 201 for a new record, with SENT or FAILED after provider handling.
+Reusing the same key/body returns 200 with that notification; changing the body
+returns 409. A simultaneous retry can observe PENDING/PROCESSING; poll GET for
+the final status. A database failure can return a safe 500/503 after a record has
+already been persisted; always reuse your original idempotency key for a retry.
 
-## Commands
+Unknown routes return JSON 404. Missing/invalid credentials return 401.
+Invalid UUIDs/payloads return 400 after authentication. Unsupported channels fail.
+Administrative routes reject organization keys with 403.
 
-Run from the repository root:
+## Tests and quality checks
 
-| Command                | Purpose                                            |
-| ---------------------- | -------------------------------------------------- |
-| `npm ci`               | Install the exact dependencies in the lockfile     |
-| `npm run dev`          | Run TypeScript with tsx and restart on edits       |
-| `npm run typecheck`    | Check source and tests without emitting JavaScript |
-| `npm run build`        | Compile application source into `apps/api/dist/`   |
-| `npm start`            | Run the compiled server; build first               |
-| `npm run lint`         | Run ESLint; warnings fail the check                |
-| `npm run format`       | Apply Prettier formatting                          |
-| `npm run format:check` | Check formatting without changing files            |
-| `npm test`             | Run Vitest once                                    |
-| `npm run test:watch`   | Re-run tests as files change                       |
+```powershell
+npm.cmd run typecheck
+npm.cmd run lint
+npm.cmd run build
+npm.cmd test
+npm.cmd run format:check
 
-For a production build and local run:
+npm.cmd run db:test:up
+npm.cmd run test:integration
 
-```sh
-npm run build
-npm start
+# One-time browser installation, then full UI + API + database workflow:
+npm.cmd exec -- playwright install chromium
+npm.cmd run test:e2e
+
+npm.cmd run db:test:down
 ```
 
-Set `NODE_ENV=production` in the deployment environment. On POSIX shells use
-`NODE_ENV=production npm start`; in PowerShell first run
-`$env:NODE_ENV = 'production'`, then `npm start`. Stop the server with Ctrl+C.
-On SIGINT/SIGTERM it stops accepting connections and allows up to ten seconds for
-active requests to finish.
+Database-free tests cover HTTP validation, safe errors, password/configuration,
+provider transport, and React data/auth/form behavior. PostgreSQL tests cover
+admin sessions, keys/revocation, tenant isolation, templates, counts/history,
+attempts, constraints and concurrent idempotency. Browser tests launch isolated
+servers on ports 3100 and 5174 against TEST_DATABASE_URL and inject a fake provider;
+no automated test sends real email. Those ports must be free.
 
-## Development workflow
+Both database test modes require a guarded _test database distinct from development
+and apply migrations only there. Cleanup targets test-created IDs; there is no reset
+or truncate. An unavailable database fails explicitly. CI runs quality, PostgreSQL
+integration, and Chromium workflow tests without real Resend credentials.
 
-1. Work on a feature branch scoped to an issue; Issue #1 uses `feat/project-foundation`.
-2. Keep HTTP concerns in routes/controllers, future business rules in services,
-   and future persistence in repositories. Do not add layers a feature does not need.
-3. Add tests for externally observable behavior and failure cases.
-4. Run `npm run typecheck`, `npm run build`, `npm run lint`, `npm test`, and
-   `npm run format:check` before proposing changes.
-5. Review the diff and document meaningful decisions in `docs/decisions/`.
-6. Open a pull request referencing the issue when ready. The CI workflow runs the
-   same checks on Node 24 for pushes and pull requests; no deployment is configured.
+## Development workflow and limitations
 
-Vitest imports `app.ts`. Supertest manages a temporary HTTP server for each request,
-so tests do not start `server.ts`, reserve port 3000, load `.env`, or need PostgreSQL.
-Tests verify the exact health JSON and status, unknown routes, malformed/oversized
-JSON, request log metadata, unexpected asynchronous errors, and port configuration.
+Keep changes scoped, review migration SQL, run checks before a commit, and keep
+.env files, generated Client, database data and secrets out of Git. No deployment
+is configured. npm.cmd run db:down removes containers but retains development
+data in the named volume; do not delete that volume to restart the application.
 
-## Learn the design
+This MVP has one global local administrator, synchronous sending, no automatic
+retries, and no inbox-confirmation webhooks. There is no multi-user RBAC, queue,
+Kafka, Redis, worker, scheduling, HTML/template variable engine, or edit/delete UI.
+A crash/DB outage after sending can leave PROCESSING and an unfinished attempt;
+recovery is manual, with no unsafe resend action. Legacy PENDING rows are retained
+without being delivered. Local sign-in throttling is not distributed. Public hosting,
+retention, backups and operational recovery remain future work.
 
-Read the [request lifecycle and component responsibilities](docs/architecture.md)
-and the [initial architecture decision](docs/decisions/001-initial-architecture.md).
-These explain the app/server split, middleware order, modular monolith trade-offs,
-and the conditions for introducing durable queues and separate workers.
+## Design references
 
-This foundation does not yet deliver notifications, authenticate callers, store
-data, provide readiness checks for dependencies, or establish delivery guarantees.
-The unresolved product decisions are listed in [requirements](docs/requirements.md#open-questions-requiring-approval).
-
-## Reference documentation
-
-- [Express error handling](https://expressjs.com/en/guide/error-handling/)
-- [Node environment file flags](https://nodejs.org/docs/latest-v24.x/api/cli.html)
-- [TypeScript module options](https://www.typescriptlang.org/tsconfig/module.html)
-- [Vitest getting started](https://vitest.dev/guide/)
-- [ESLint flat configuration](https://eslint.org/docs/latest/use/configure/configuration-files)
+- [Requirements](docs/requirements.md)
+- [Architecture, authentication and data relationships](docs/architecture.md)
+- [REST API reference](docs/api.md)
+- [ADR 001: modular monolith](docs/decisions/001-initial-architecture.md)
+- [ADR 002: PostgreSQL persistence](docs/decisions/002-notification-persistence.md)
+- [ADR 003: authenticated synchronous MVP](docs/decisions/003-local-mvp.md)

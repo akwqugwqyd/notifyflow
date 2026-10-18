@@ -1,123 +1,75 @@
-# NotifyFlow requirements
+# NotifyFlow MVP requirements
 
-Status: **initial proposal for discussion**. This document distinguishes the
-implemented foundation from possible MVP scope. Proposed features and targets
-are not approved product commitments.
+Status: this local MVP implements the scope requested on 2026-10-18. The earlier
+foundation and persistence phases are preserved in ADRs 001 and 002.
 
-## Problem statement
+## Problem and target users
 
-Businesses often implement email, in-app notifications, and webhooks separately.
-Each integration repeats request validation, provider interaction, delivery status
-tracking, and failure handling. NotifyFlow aims to offer a unified API and a
-consistent way to understand delivery outcomes while keeping provider details
-behind the platform boundary.
+Developers need a consistent transactional email API; local administrators need
+to inspect notification status, failures, organizations, credentials, and templates.
+NotifyFlow centralizes those tasks in one application.
 
-## Target users
+## Implemented scope
 
-- Application developers integrating transactional notifications into products.
-- Business engineering teams operating notification integrations.
-- Support or operations users who need to investigate delivery outcomes, if an
-  operational interface is approved for the MVP.
+- Multiple organizations with scoped notifications, templates, and API keys.
+- Local administrator login, expiring HTTP-only sessions, origin checking, CSRF
+  protection, sign-in throttling, and explicit logout.
+- High-entropy organization API keys, SHA-256 storage, metadata-only inventory,
+  one-time raw display, and immediate revocation for subsequent requests.
+- EMAIL notification creation, UUID lookup, filtered page/limit history, details,
+  attempt history, and database-derived dashboard counts.
+- Optional organization-scoped Idempotency-Key with concurrent uniqueness and
+  payload-conflict detection. Identical retries never repeat provider requests.
+- Synchronous Resend sending using backend configuration, a ten-second timeout,
+  stable provider idempotency keys, safe error metadata, and persisted outcomes.
+- Simple reusable plain text templates with snapshot content on notifications.
+- React dashboard for every feature, connected to authenticated HTTP APIs.
+- PostgreSQL 17, reviewed migrations, isolated integration tests, frontend tests,
+  and CI validation without real email credentials.
 
-## Proposed MVP features
+## Contracts and non-functional requirements
 
-The following features are candidates requiring approval and later issues:
+Health retains its original public response. All application data is protected.
+One local administrator can access all organizations; API keys access their own
+organization's notifications and statistics, never administrative operations.
+This is tenant isolation for external callers, not per-user membership/RBAC.
 
-- Accept notification requests through a documented API with validated inputs.
-- Support email, in-app notifications, and webhooks as the long-term channel set;
-  decide which single channel or subset belongs in the first MVP.
-- Persist notification records and delivery attempts with queryable status.
-- Integrate one provider per approved external channel before supporting multiple
-  providers or automatic failover.
-- Define idempotency behavior to limit duplicate requests and delivery attempts.
-- Define retryable failures, bounded retries, and visibility into terminal failures.
-- Establish caller identity and tenant boundaries before exposing business APIs.
+Creation accepts recipient email (at most 320 characters), EMAIL channel, subject
+(at most 255), and message (at most 10,000). A template UUID can supply subject
+and message; explicit supplied values override the template. Whitespace-only
+content, null characters, unknown fields, invalid IDs and query values fail.
+Lists default to page 1 and limit 20; limit is at most 100. Results sort newest
+first, UUID descending as a tie breaker. Count and rows share a database snapshot.
 
-Asynchronous delivery, provider choice, authentication design, and exact status
-semantics require explicit decisions before implementation. No notification
-endpoint or schema is specified by this foundation.
+New records move PENDING → PROCESSING → SENT or FAILED. SENT means provider
+acceptance, not inbox delivery. Creation returns 201 for a new persisted record
+even if delivery failed; inspect status/attempts. Identical retries return 200
+with the existing record, possibly still PENDING/PROCESSING. Conflicts return 409.
+Optional idempotency keys have no automatic expiry while their records exist.
 
-## Issue #1 acceptance criteria
+Keep one modular monolith, one database, bounded parsing, loopback listeners,
+safe errors/logs, reproducible dependencies, and targeted test cleanup.
+Do not reset development data. Preserve old notification IDs/content under
+the migration-created Legacy local data organization when old rows exist.
 
-- One Express API in a simple monorepo with strict TypeScript.
-- `GET /health` returns HTTP 200 and exactly
-  `{ "status": "ok", "service": "notifyflow-api" }` as JSON.
-- Unknown routes return HTTP 404 with a JSON error response.
-- App composition is separate from process startup.
-- Environment configuration, request logging, JSON parsing, and centralized error
-  handling are present.
-- Development, production build/start, linting, formatting, and test commands work.
-- HTTP integration tests execute without a database or external infrastructure.
-- Requirements, architecture, and the initial decision record are documented.
+## Exclusions and limitations
 
-## Non-functional requirements
+No Kafka, Redis, workers, automatic retries, extra channels, cloud deployment,
+inbox confirmation, webhooks, scheduling, template interpolation/HTML editor,
+billing, organization deletion, notification deletion, or public registration.
+Templates currently support creation/listing, not editing/deletion.
 
-### Foundation expectations implemented now
+A process crash or database failure after provider acceptance can leave a
+PROCESSING notification and unfinished attempt. No automatic resend/recovery is
+attempted. Ambiguous network outcomes are FAILED with an explicit uncertainty
+message. Revocation does not cancel requests already authorized/in progress.
+Offset pagination can shift between requests. Local rate limiting is in memory.
+No availability, retention, backup, recovery, or throughput SLA is claimed.
 
-- Maintainability: small modules with clear HTTP responsibilities and strict types.
-- Reproducibility: Node 24 declared in project metadata, one npm lockfile, and CI
-  that installs from that lockfile.
-- Testability: HTTP behavior can be exercised independently of server startup.
-- Basic diagnostics: completed requests log method, path, status code, and duration
-  to stdout. Query strings, headers, and request bodies are omitted.
-- Error handling: malformed JSON yields a client error; unexpected errors yield a
-  generic HTTP 500 response. Internal errors are logged server-side.
-- Bounded input and startup behavior: a 100 KB JSON body limit and validation of
-  the configured port before listening.
-- Shutdown: stop accepting connections on termination signals and bound request
-  draining to ten seconds.
+## Remaining product decisions
 
-Paths and internal error logs can still contain sensitive data; a broader log
-redaction and retention policy remains future work.
-
-### Future targets requiring agreement
-
-- Reliability: retain accepted work durably, define retry limits and recovery, and
-  make failures observable. An HTTP success response must have explicit semantics.
-- Scalability: establish measured throughput and latency targets before choosing
-  queue infrastructure, worker concurrency, or service boundaries.
-- Fault tolerance: handle process crashes and provider outages without silently
-  losing accepted work. Delivery guarantees and duplicate handling must be specified.
-- Security: approve tenant isolation, authentication, authorization, webhook URL
-  restrictions, secret storage, and retention rules before accepting real traffic.
-- Observability: define structured error logs, request correlation, metrics, alerts,
-  and dependency readiness as actual components are introduced.
-
-No numerical availability, latency, throughput, recovery, or retention target has
-been approved. This implementation does not demonstrate production capacity or
-end-to-end delivery guarantees.
-
-## Explicit exclusions
-
-Issue #1 excludes notification APIs, provider integrations, database setup,
-PostgreSQL/Prisma configuration, authentication, frontend code, Kafka, Redis,
-Docker configuration, microservices, Kubernetes, deployment, and load testing.
-Directories reserved for future work contain no implementations. Issue #2 is not
-part of this change.
-
-MVP exclusions proposed for discussion include campaigns/marketing automation,
-SMS/push channels, multi-region delivery, automatic provider failover, billing,
-advanced templates, and an assumption of exactly-once delivery. None should be
-introduced without a separate scope decision.
-
-## Open questions requiring approval
-
-1. Which channel ships first, and which provider should serve it?
-2. Who can call the API? Is the first version single-tenant or multi-tenant, and
-   what identity and authorization scheme is required?
-3. Does accepting a request mean it is durably recorded, queued, or delivered?
-   What delivery states and provider acknowledgments should callers see?
-4. What are the expected request volume, payload size, peak throughput, latency,
-   availability, and recovery targets?
-5. What is the idempotency scope and retention window? What duplicate delivery
-   risk is acceptable, particularly after ambiguous provider timeouts?
-6. Which failures are retryable? What attempt limit, backoff, and manual replay
-   behavior should apply?
-7. What recipient data is retained, for how long, and under which privacy and
-   operational requirements?
-8. Are a dashboard, templates, scheduling, or notification preferences needed in
-   the first MVP, or should the first interface be API-only?
-9. What deployment environment and provider/webhook security constraints apply?
-
-These questions do not block the health-only foundation. They must be resolved
-before the affected product capabilities are designed or implemented.
+1. Verified sender domain, permitted recipients, and real Resend credentials.
+2. Per-user organization membership and production identity management.
+3. Retention/deletion, privacy, backup/restore, and audit requirements.
+4. Recovery/reconciliation after ambiguous sends or interrupted processing.
+5. Measured scale targets that justify outbox/worker infrastructure.

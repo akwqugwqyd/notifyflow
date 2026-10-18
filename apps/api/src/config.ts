@@ -8,3 +8,40 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env) {
 
   return { port };
 }
+
+export function readDatabaseUrl(env: NodeJS.ProcessEnv = process.env): string {
+  const value = env.DATABASE_URL ?? '';
+  try {
+    const url = new URL(value);
+    if (
+      !['postgres:', 'postgresql:'].includes(url.protocol) ||
+      !url.hostname ||
+      url.pathname.length <= 1
+    ) {
+      throw new Error();
+    }
+  } catch {
+    throw new Error('DATABASE_URL must be a PostgreSQL connection URL');
+  }
+  return value;
+}
+
+export function readAdminConfig(env: NodeJS.ProcessEnv = process.env) {
+  const origin = env.APP_ORIGIN ?? 'http://127.0.0.1:5173';
+  const url = new URL(origin);
+  if (url.origin !== origin || !['http:', 'https:'].includes(url.protocol))
+    throw new Error(
+      'APP_ORIGIN must be an HTTP(S) origin without a trailing slash',
+    );
+  const passwordHash = env.ADMIN_PASSWORD_HASH ?? '';
+  if (!/^scrypt:[a-f0-9]{64}:[a-f0-9]{128}$/.test(passwordHash))
+    throw new Error('Run npm run admin:setup to configure ADMIN_PASSWORD_HASH');
+  const secure = env.NODE_ENV === 'production' || url.protocol === 'https:';
+  if (secure && url.protocol !== 'https:')
+    throw new Error('Production APP_ORIGIN must use HTTPS');
+  if (!secure && !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname))
+    throw new Error('HTTP dashboard access is limited to loopback development');
+  return { origin, passwordHash, secure };
+}
+
+export type AdminConfig = ReturnType<typeof readAdminConfig>;

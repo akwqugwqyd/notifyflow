@@ -1,0 +1,192 @@
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { App } from '../src/App';
+import { api, setCsrfToken } from '../src/api';
+
+const org = {
+  id: 'org-1',
+  name: 'Acme',
+  createdAt: '2026-10-18T00:00:00Z',
+  updatedAt: '2026-10-18T00:00:00Z',
+};
+const notification = {
+  id: 'notification-1',
+  organizationId: org.id,
+  recipient: 'person@example.com',
+  subject: 'Welcome',
+  message: 'Hello',
+  channel: 'EMAIL',
+  status: 'SENT',
+  createdAt: org.createdAt,
+  updatedAt: org.updatedAt,
+  attempts: [],
+};
+let loggedIn: boolean;
+let serverError: boolean;
+const fetcher = vi.fn<typeof fetch>();
+beforeEach(() => {
+  loggedIn = true;
+  serverError = false;
+  setCsrfToken('');
+  vi.stubGlobal('fetch', fetcher);
+  fetcher.mockReset().mockImplementation(async (url, options) => {
+    const path = String(url);
+    const json = (data: unknown, status = 200) =>
+      new Response(JSON.stringify(data), {
+        status,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    if (path === '/api/admin/login')
+      return json({ data: { authenticated: true, csrfToken: 'csrf-test' } });
+    if (path === '/api/admin/session')
+      return loggedIn
+        ? json({ data: { authenticated: true, csrfToken: 'csrf-test' } })
+        : json({ error: { message: 'Sign in required' } }, 401);
+    if (path === '/api/admin/organizations') return json({ data: [org] });
+    if (path === '/api/v1/stats')
+      return json({
+        data: { total: 27, sent: 20, failed: 3, pending: 2, processing: 2 },
+      });
+    if (path === '/api/v1/templates') return json({ data: [] });
+    if (path === '/api/v1/notifications' && options?.method === 'POST')
+      return serverError
+        ? json({ error: { message: 'Database unavailable' } }, 503)
+        : json({ data: notification }, 201);
+    if (path.startsWith('/api/v1/notifications?'))
+      return json({
+        data: [notification],
+        pagination: { page: 1, limit: 10, total: 1, totalPages: 1 },
+      });
+    return json({ error: { message: 'Not found' } }, 404);
+  });
+});
+const mount = (path = '/') =>
+  render(
+    <MemoryRouter initialEntries={[path]}>
+      <App />
+    </MemoryRouter>,
+  );
+
+describe('dashboard connected through the centralized API client', () => {
+  it('protects pages until sign-in and sends the password only to the login endpoint', async () => {
+    loggedIn = false;
+    mount('/api-keys');
+    expect(
+      await screen.findByRole('heading', { name: 'Welcome to NotifyFlow' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('heading', { name: 'API keys' }),
+    ).not.toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText('Admin password'), 'test-password');
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+    expect(
+      await screen.findByRole('heading', { name: 'API keys' }),
+    ).toBeInTheDocument();
+    expect(
+      fetcher.mock.calls.find(([url]) => url === '/api/admin/login')?.[1]?.body,
+    ).toBe(JSON.stringify({ password: 'test-password' }));
+    expect(localStorage.length).toBe(0);
+  });
+  it('renders actual API statistics and recent notifications', async () => {
+    mount();
+    expect(await screen.findByText('27')).toBeInTheDocument();
+    expect(screen.getByText('20')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Welcome' })).toHaveAttribute(
+      'href',
+      '/notifications/notification-1',
+    );
+  });
+  it('submits a notification with CSRF, tenant scope and an idempotency key', async () => {
+    mount('/send');
+    const user = userEvent.setup();
+    await screen.findByLabelText('Recipient email');
+    await user.type(
+      screen.getByLabelText('Recipient email'),
+      'person@example.com',
+    );
+    await user.type(screen.getByLabelText('Subject'), 'Welcome');
+    await user.type(screen.getByLabelText('Message'), 'Hello');
+    expect(
+      screen.getByRole('heading', { name: 'Welcome' }),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole('region', { name: 'Email preview' })).getByText(
+        'Hello',
+      ),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Send notification' }));
+    expect(
+      await screen.findByText('Email accepted by provider.'),
+    ).toBeInTheDocument();
+    const call = fetcher.mock.calls.find(
+      ([url, options]) =>
+        url === '/api/v1/notifications' && options?.method === 'POST',
+    );
+    expect(call?.[1]?.headers).toMatchObject({
+      'X-CSRF-Token': 'csrf-test',
+      'X-Organization-Id': org.id,
+      'Idempotency-Key': expect.any(String),
+    });
+    expect(JSON.parse(call?.[1]?.body as string)).toEqual({
+      recipient: 'person@example.com',
+      subject: 'Welcome',
+      message: 'Hello',
+      channel: 'EMAIL',
+    });
+  });
+  it('renders history and sends selected status and channel filters', async () => {
+    mount('/notifications');
+    const user = userEvent.setup();
+    expect(await screen.findByText('person@example.com')).toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText('Status'), 'SENT');
+    await user.selectOptions(screen.getByLabelText('Channel'), 'EMAIL');
+    await waitFor(() =>
+      expect(
+        fetcher.mock.calls.some(([url]) =>
+          String(url).includes('status=SENT&channel=EMAIL'),
+        ),
+      ).toBe(true),
+    );
+    expect(screen.getByRole('button', { name: 'Next' })).toBeDisabled();
+  });
+  it('rejects blank content locally and displays backend errors', async () => {
+    mount('/send');
+    const user = userEvent.setup();
+    await screen.findByLabelText('Recipient email');
+    await user.type(
+      screen.getByLabelText('Recipient email'),
+      'person@example.com',
+    );
+    await user.type(screen.getByLabelText('Subject'), ' ');
+    await user.type(screen.getByLabelText('Message'), 'Hello');
+    await user.click(screen.getByRole('button', { name: 'Send notification' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'cannot be blank',
+    );
+    await user.clear(screen.getByLabelText('Subject'));
+    await user.type(screen.getByLabelText('Subject'), 'Welcome');
+    serverError = true;
+    await user.click(screen.getByRole('button', { name: 'Send notification' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Database unavailable',
+    );
+  });
+  it('returns to sign-in when an authenticated request expires', async () => {
+    mount();
+    await screen.findByText('27');
+    fetcher.mockResolvedValueOnce(
+      new Response(JSON.stringify({ error: { message: 'Session expired' } }), {
+        status: 401,
+      }),
+    );
+    await expect(api('/v1/stats', { organizationId: org.id })).rejects.toThrow(
+      'Session expired',
+    );
+    expect(
+      await screen.findByRole('heading', { name: 'Welcome to NotifyFlow' }),
+    ).toBeInTheDocument();
+  });
+});
