@@ -1,0 +1,28 @@
+name: notifyflow-benchmark
+
+# Disposable synthetic data only. No development env file or volume is used.
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: notifyflow_benchmark
+      POSTGRES_PASSWORD: benchmark_only_not_a_secret
+      POSTGRES_DB: notifyflow_benchmark_test
+      TZ: UTC
+      PGTZ: UTC
+    command: [postgres, -c, timezone=UTC]
+    ports:
+      - '127.0.0.1:5544:5432'
+    tmpfs:
+      - /var/lib/postgresql/data
+    cpus: 2
+    mem_limit: 1g
+    healthcheck:
+      test:
+        [
+          CMD-SHELL,
+          'pg_isready -U notifyflow_benchmark -d notifyflow_benchmark_test',
+        ]
+      interval: 2s
+      timeout: 3s
+      retries: 15

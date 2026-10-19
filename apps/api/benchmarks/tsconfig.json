@@ -1,0 +1,16 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "..",
+    "outDir": "../../../.cache/benchmark-build",
+    "sourceMap": true,
+    "noEmitOnError": true
+  },
+  "include": [
+    "../src/**/*.ts",
+    "./config.ts",
+    "./mock-provider.ts",
+    "./server.ts"
+  ],
+  "exclude": ["../node_modules", "../dist"]
+}

@@ -23,7 +23,10 @@
     "db:deploy": "prisma migrate deploy",
     "db:check": "tsx --env-file-if-exists=.env scripts/check-database.ts",
     "test:integration": "npm run db:generate && tsx --env-file-if-exists=.env.test scripts/test-database.ts",
-    "test:e2e": "npm run db:generate && tsx --env-file-if-exists=.env.test scripts/test-database.ts --browser"
+    "test:e2e": "npm run db:generate && tsx --env-file-if-exists=.env.test scripts/test-database.ts --browser",
+    "bench:build": "prisma generate --config benchmarks/prisma.config.ts && tsc -p benchmarks/tsconfig.json",
+    "bench": "npm run bench:build && tsx benchmarks/run.ts",
+    "bench:crash": "npm run bench:build && tsx benchmarks/run.ts --crash"
   },
   "dependencies": {
     "express": "^5.1.0",
