@@ -224,6 +224,10 @@ integration, and Chromium workflow tests without real Resend credentials.
 
 ## Development workflow and limitations
 
+For isolated k6 load tests, mock-provider failures, duplicate requests, and a
+controlled delivery crash experiment, see [the benchmark guide](docs/benchmarks/README.md).
+These commands use a separate disposable database and never send real email.
+
 Keep changes scoped, review migration SQL, run checks before a commit, and keep
 .env files, generated Client, database data and secrets out of Git. No deployment
 is configured. npm.cmd run db:down removes containers but retains development

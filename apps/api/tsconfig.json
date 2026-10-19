@@ -11,6 +11,12 @@
     "forceConsistentCasingInFileNames": true,
     "types": ["node"]
   },
-  "include": ["src/**/*.ts", "tests/**/*.ts", "scripts/**/*.ts", "*.config.ts"],
+  "include": [
+    "src/**/*.ts",
+    "tests/**/*.ts",
+    "scripts/**/*.ts",
+    "benchmarks/**/*.ts",
+    "*.config.ts"
+  ],
   "exclude": ["dist", "node_modules"]
 }

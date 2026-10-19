@@ -1,0 +1,156 @@
+{
+  "kind": "controlled-failure-experiment",
+  "runId": "2026-10-18T19-20-32-132Z-crash-5bb7ec1b",
+  "startedAt": "2026-10-18T19:20:32.142Z",
+  "finishedAt": "2026-10-18T19:20:35.243Z",
+  "config": {
+    "scenario": "crash",
+    "executor": "rate",
+    "vus": 30,
+    "maxVus": 30,
+    "rate": 1,
+    "duration": "12s",
+    "durationSeconds": 12,
+    "delayMs": 25,
+    "failEvery": 5,
+    "duplicateKeys": 1,
+    "p95Ms": 5000
+  },
+  "environment": {
+    "node": "v24.20.0",
+    "k6": null,
+    "platform": "win32",
+    "osRelease": "10.0.26100",
+    "cpu": "11th Gen Intel(R) Core(TM) i3-1115G4 @ 3.00GHz",
+    "logicalCpus": 4,
+    "hostMemoryBytes": 12594225152,
+    "databasePoolMax": 10,
+    "databaseImageId": "sha256:2d2b8998d31037bf721cfdf764d76ba74171b4fab3431b7f72c27c56ddbdf9e3",
+    "postgresVersion": "PostgreSQL 17.11 (Debian 17.11-1.pgdg13+2) on x86_64-pc-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit",
+    "databaseCpuLimit": 2,
+    "databaseMemoryLimitBytes": 1073741824,
+    "revision": "8cc864d34630353014793ce6603c02c4e95cd272",
+    "dirtyWorkingTree": true
+  },
+  "organizationId": "eea35ecf-13cb-4ffc-864f-5051b4d17b00",
+  "outcome": {
+    "invariantsPassed": true,
+    "provider": {
+      "calls": 0,
+      "accepted": 0,
+      "rejected": 0,
+      "aborted": 0,
+      "active": 0,
+      "maxActive": 0
+    }
+  },
+  "backendExit": {
+    "code": 0,
+    "signal": null
+  },
+  "finalDatabase": {
+    "counts": {
+      "SENT": 0,
+      "FAILED": 0,
+      "PENDING": 0,
+      "PROCESSING": 1
+    },
+    "total": 1,
+    "attempts": 1,
+    "duplicateAttempts": 0,
+    "errors": [
+      {
+        "_count": {
+          "_all": 1
+        },
+        "errorCode": null
+      }
+    ],
+    "attemptStatuses": [
+      {
+        "_count": {
+          "_all": 1
+        },
+        "status": "PROCESSING"
+      }
+    ]
+  },
+  "crash": {
+    "exit": {
+      "code": 86,
+      "signal": null
+    },
+    "requestOutcome": "Connection closed without a complete HTTP response",
+    "beforeRestart": {
+      "counts": {
+        "SENT": 0,
+        "FAILED": 0,
+        "PENDING": 0,
+        "PROCESSING": 1
+      },
+      "total": 1,
+      "attempts": 1,
+      "duplicateAttempts": 0,
+      "errors": [
+        {
+          "_count": {
+            "_all": 1
+          },
+          "errorCode": null
+        }
+      ],
+      "attemptStatuses": [
+        {
+          "_count": {
+            "_all": 1
+          },
+          "status": "PROCESSING"
+        }
+      ]
+    },
+    "replayHttpStatus": 200,
+    "replayNotificationStatus": "PROCESSING",
+    "providerCallsAfterRestart": 0
+  },
+  "k6Summary": null,
+  "resources": [
+    {
+      "at": "2026-10-18T19:20:34.499Z",
+      "memory": {
+        "rss": 111464448,
+        "heapTotal": 43700224,
+        "heapUsed": 28440624,
+        "external": 18435060,
+        "arrayBuffers": 8236145
+      },
+      "cpuMicroseconds": {
+        "user": 125000,
+        "system": 78000
+      },
+      "eventLoopUtilization": 0.5717782494395035,
+      "eventLoopDelayP99Ms": 43.548671,
+      "provider": {
+        "calls": 1,
+        "accepted": 1,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 0,
+        "maxActive": 1
+      }
+    }
+  ],
+  "diagnosticFiles": [
+    "backend-crash.log",
+    "backend-normal.log",
+    "injected-crash.json",
+    "resources.jsonl"
+  ],
+  "problem": null,
+  "limitations": [
+    "Synthetic provider and synthetic data; no real email delivery.",
+    "Shared local host, not a production capacity measurement.",
+    "HTTP success does not imply successful delivery.",
+    "Throughput denominator includes k6 graceful completion; setup/migrations are excluded.",
+    "Process CPU/lag samples are observations, not a database/query profiler."
+  ]
+}
