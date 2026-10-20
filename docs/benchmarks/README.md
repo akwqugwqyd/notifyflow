@@ -6,6 +6,13 @@ Kafka and two worker instances with a network-free mock provider. Sync mode uses
 a frozen benchmark-only pre-Kafka service/repository for comparison. There is
 no production mode switch, and no real email is sent.
 
+The production system now supports [delivery retries and dead letters](../delivery-reliability.md).
+For comparability with historical runs, this benchmark harness explicitly sets
+the async API's attempt budget to one. Retry/backoff/recovery behavior is tested
+by the isolated integration/Kafka reliability suites; benchmark results here
+are not measurements of the three-attempt retry policy. Topic setup now creates
+both the per-run delivery topic and its dead-letter topic.
+
 ## Safety boundaries
 
 - A separate Compose project, `notifyflow-benchmark`, owns a disposable Kafka
@@ -264,7 +271,7 @@ TLS, internet variation or inbox delivery. It runs inside the backend process;
 it is not a provider-capacity measurement. Sampling and request logging add
 overhead. The load generator and PostgreSQL share your machine. Short runs
 cannot establish a stable p99 or maximum sustainable capacity. There is no
-frontend rendering benchmark, production deployment, automatic retry, sustained
+frontend rendering benchmark, production deployment, retry-capacity measurement, sustained
 soak test, DB query profiler, or distributed load generator here.
 
 Async benchmark workers/publisher are hosted inside the benchmark server process,
@@ -280,4 +287,5 @@ See [historical synchronous findings](findings.md), the
 [actual async comparison](async-comparison.md), and
 [asynchronous operations/recovery](../async-operations.md). Queueing improves
 acceptance latency but does not remove provider latency or guarantee exactly-once
-external delivery. No automatic email retries or DLQs are implemented.
+external delivery. The production retry/dead-letter policy is documented separately;
+historical measurements below must not be presented as retry-capacity results.

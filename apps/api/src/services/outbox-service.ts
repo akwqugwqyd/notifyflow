@@ -1,7 +1,11 @@
-import { deliveryEventSchema, type DeliveryEvent } from '../messaging/event.js';
+import {
+  outboxEventSchema,
+  eventTypeOf,
+  type OutboxPayload,
+} from '../messaging/event.js';
 import type { OutboxRepository } from '../repositories/outbox-repository.js';
 
-export type EventPublisher = { publish(event: DeliveryEvent): Promise<void> };
+export type EventPublisher = { publish(event: OutboxPayload): Promise<void> };
 export function createOutboxService(
   repository: OutboxRepository,
   publisher: EventPublisher,
@@ -12,7 +16,17 @@ export function createOutboxService(
       const row = await repository.claim(leaseMs);
       if (!row) return false;
       try {
-        await publisher.publish(deliveryEventSchema.parse(row.payload));
+        const event = outboxEventSchema.parse(row.payload);
+        if (
+          eventTypeOf(event) !== row.eventType ||
+          event.eventId !== row.id ||
+          event.notificationId !== row.notificationId ||
+          event.organizationId !== row.organizationId ||
+          ('attemptNumber' in event ? event.attemptNumber : 1) !==
+            row.attemptNumber
+        )
+          throw new Error('Outbox event identity/type mismatch');
+        await publisher.publish(event);
         // A false return means another publisher acquired an expired lease.
         // Either copy may be delivered; DB worker claims deduplicate both.
         await repository.published(row.id, row.lockToken!);

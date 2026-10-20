@@ -42,7 +42,11 @@ model Notification {
   attempts DeliveryAttempt[]
   processingStartedAt DateTime? @db.Timestamptz(3)
   processingToken String? @db.Uuid
-  outboxEvent OutboxEvent?
+  outboxEvents OutboxEvent[]
+  attemptCount Int @default(0)
+  maxAttempts Int @default(3)
+  nextRetryAt DateTime? @db.Timestamptz(3)
+  exhaustedAt DateTime? @db.Timestamptz(3)
 
   @@unique([organizationId, idempotencyKey])
   @@unique([id, organizationId])
@@ -109,6 +113,7 @@ model DeliveryAttempt {
   errorMessage String? @db.VarChar(500)
   startedAt DateTime @default(now()) @db.Timestamptz(3)
   finishedAt DateTime? @db.Timestamptz(3)
+  providerStartedAt DateTime? @db.Timestamptz(3)
   @@unique([notificationId, attemptNumber])
 }
 
@@ -129,17 +134,19 @@ enum OutboxStatus {
 model OutboxEvent {
   id String @id @db.Uuid
   eventType String @db.VarChar(80)
-  notificationId String @unique @db.Uuid
+  notificationId String @db.Uuid
   organizationId String @db.Uuid
   notification Notification @relation(fields: [notificationId, organizationId], references: [id, organizationId], onDelete: Cascade)
   payload Json
   createdAt DateTime @default(now()) @db.Timestamptz(3)
+  attemptNumber Int @default(1)
+  availableAt DateTime @default(now()) @db.Timestamptz(3)
   status OutboxStatus @default(PENDING)
   publishedAt DateTime? @db.Timestamptz(3)
   lockToken String? @db.Uuid
   lockedUntil DateTime? @db.Timestamptz(3)
   publicationAttempts Int @default(0)
   lastError String? @db.VarChar(80)
-  @@index([status, createdAt])
-  @@unique([notificationId, organizationId])
+  @@index([status, availableAt, createdAt])
+  @@unique([notificationId, eventType, attemptNumber])
 }

@@ -1,6 +1,6 @@
 import { Kafka, logLevel } from 'kafkajs';
 import type { MessagingConfig } from './config.js';
-import type { DeliveryEvent } from './event.js';
+import { isDeadLetterEvent, type OutboxPayload } from './event.js';
 
 export function createKafka(config: MessagingConfig) {
   // Do not let the library dump broker errors containing serialized payloads.
@@ -21,10 +21,10 @@ export function createKafkaPublisher(config: MessagingConfig) {
     retry: { retries: 5, initialRetryTime: 300, maxRetryTime: 3_000 },
   });
   return {
-    async publish(event: DeliveryEvent) {
+    async publish(event: OutboxPayload) {
       await producer.connect();
       await producer.send({
-        topic: config.topic,
+        topic: isDeadLetterEvent(event) ? config.deadLetterTopic : config.topic,
         acks: -1,
         timeout: 10_000,
         messages: [{ key: event.notificationId, value: JSON.stringify(event) }],
@@ -33,7 +33,7 @@ export function createKafkaPublisher(config: MessagingConfig) {
     close: () => producer.disconnect(),
   };
 }
-export async function ensureDeliveryTopic(config: MessagingConfig) {
+export async function ensureMessagingTopics(config: MessagingConfig) {
   const admin = createKafka(config).admin();
   try {
     await admin.connect();
@@ -42,6 +42,12 @@ export async function ensureDeliveryTopic(config: MessagingConfig) {
       topics: [
         {
           topic: config.topic,
+          numPartitions: 6,
+          replicationFactor: 1,
+          configEntries: [{ name: 'retention.ms', value: '604800000' }],
+        },
+        {
+          topic: config.deadLetterTopic,
           numPartitions: 6,
           replicationFactor: 1,
           configEntries: [{ name: 'retention.ms', value: '604800000' }],

@@ -49,8 +49,11 @@ export function createResendProvider(
             ok: false,
             errorCode: `PROVIDER_HTTP_${response.status}`,
             httpStatus: response.status,
-            errorMessage:
-              'Resend rejected the request. Check sender verification, credentials, recipient restrictions, and provider limits.',
+            errorMessage: [429, 503].includes(response.status)
+              ? 'Provider temporarily rejected the request. Delivery can be retried according to the configured policy.'
+              : [409, 500, 502, 504].includes(response.status)
+                ? 'Provider returned an ambiguous response. Acceptance cannot be ruled out; manual reconciliation required.'
+                : 'Resend rejected the request. Check sender verification, credentials, recipient restrictions, and provider limits.',
           };
         }
         const body: unknown = await response.json();

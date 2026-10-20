@@ -47,6 +47,27 @@ describe('Resend transport without real external requests', () => {
     });
     expect(fetcher).not.toHaveBeenCalled();
   });
+  it('reuses the logical provider idempotency key on a later confirmed-rejection retry', async () => {
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(Response.json({ id: 'provider-accepted' }));
+    const provider = createResendProvider(env, fetcher);
+    expect(await provider.send(input)).toMatchObject({
+      ok: false,
+      errorCode: 'PROVIDER_HTTP_503',
+      httpStatus: 503,
+    });
+    expect(await provider.send(input)).toMatchObject({
+      ok: true,
+      providerMessageId: 'provider-accepted',
+    });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    for (const [, options] of fetcher.mock.calls)
+      expect(options?.headers).toMatchObject({
+        'Idempotency-Key': 'notification/123',
+      });
+  });
   it('records only safe metadata for provider rejections', async () => {
     const fetcher = vi
       .fn<typeof fetch>()

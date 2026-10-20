@@ -6,7 +6,10 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createDatabase } from '../../src/database.js';
 import { readTestDatabaseUrl } from '../../scripts/test-database-url.js';
 import { readMessagingConfig } from '../../src/messaging/config.js';
-import { createKafka, ensureDeliveryTopic } from '../../src/messaging/kafka.js';
+import {
+  createKafka,
+  ensureMessagingTopics,
+} from '../../src/messaging/kafka.js';
 import { createManagementRepository } from '../../src/repositories/management-repository.js';
 import { hashPassword } from '../../src/security.js';
 
@@ -15,14 +18,21 @@ const url = readTestDatabaseUrl();
 if (process.env.TEST_KAFKA_BROKERS !== '127.0.0.1:19092')
   throw new Error('Process tests require isolated Kafka');
 const database = createDatabase(url);
-let organizationId: string, key: string;
+let organizationId = '';
+let key: string;
 let env: NodeJS.ProcessEnv;
 let config: ReturnType<typeof readMessagingConfig>;
 let children: ChildProcess[] = [];
 function child(entry: string, extra: NodeJS.ProcessEnv = {}) {
   const process = spawn(
     globalThis.process.execPath,
-    ['--import', 'tsx', entry],
+    [
+      '--import',
+      'data:text/javascript,process.on("disconnect",()=>process.kill(process.pid,"SIGTERM"))',
+      '--import',
+      'tsx',
+      entry,
+    ],
     {
       cwd: root,
       env: { ...env, ...extra },
@@ -41,9 +51,10 @@ function exit(process: ChildProcess) {
     process.once('error', reject);
   });
 }
-async function worker(crash = false) {
+async function worker(crash = false, extra: NodeJS.ProcessEnv = {}) {
   const process = child('apps/api/tests/kafka/worker-process.ts', {
     WORKER_TEST_CRASH: crash ? '1' : '0',
+    ...extra,
   });
   await new Promise<void>((ready, reject) => {
     const timer = setTimeout(
@@ -90,13 +101,14 @@ const post = async () =>
     signal: AbortSignal.timeout(10_000),
   });
 beforeEach(async () => {
+  organizationId = '';
   const id = randomUUID();
   config = readMessagingConfig({
     KAFKA_BROKERS: '127.0.0.1:19092',
     KAFKA_TOPIC: 'notifyflow.test.' + id,
     KAFKA_GROUP_ID: 'notifyflow.test.' + id,
   });
-  await ensureDeliveryTopic(config);
+  await ensureMessagingTopics(config);
   const repository = createManagementRepository(() => database);
   organizationId = (await repository.createOrganization('Process test ' + id))
     .id;
@@ -116,6 +128,9 @@ beforeEach(async () => {
     KAFKA_BROKERS: config.brokers.join(','),
     KAFKA_TOPIC: config.topic,
     KAFKA_GROUP_ID: config.groupId,
+    DELIVERY_RETRY_BASE_MS: '100',
+    DELIVERY_RETRY_MAX_MS: '200',
+    DELIVERY_RETRY_JITTER_RATIO: '0',
     PORT: '3101',
     APP_ORIGIN: 'http://127.0.0.1:5174',
     ADMIN_PASSWORD_HASH: await hashPassword('process-test-password-only'),
@@ -151,12 +166,16 @@ afterEach(async () => {
     }),
   );
   children = [];
-  await database.notification.deleteMany({ where: { organizationId } });
-  await database.organization.delete({ where: { id: organizationId } });
+  if (organizationId) {
+    await database.notification.deleteMany({ where: { organizationId } });
+    await database.organization.delete({ where: { id: organizationId } });
+  }
   const admin = createKafka(config).admin();
   try {
     await admin.connect();
-    await admin.deleteTopics({ topics: [config.topic] });
+    await admin.deleteTopics({
+      topics: [config.topic, config.deadLetterTopic],
+    });
   } finally {
     await admin.disconnect();
   }
@@ -181,7 +200,7 @@ it('runs the real API and publisher as separate processes with a mock-only worke
   );
   expect(
     (
-      await database.outboxEvent.findUniqueOrThrow({
+      await database.outboxEvent.findFirstOrThrow({
         where: { notificationId: body.data.id },
       })
     ).status,
@@ -192,6 +211,99 @@ it('runs the real API and publisher as separate processes with a mock-only worke
     }),
   ).toBe(1);
 }, 90_000);
+it('exposes a durable retry through the real API and eventually succeeds across separate processes', async () => {
+  await worker(false, {
+    WORKER_TEST_FAIL_FIRST: '1',
+    DELIVERY_RETRY_BASE_MS: '5000',
+    DELIVERY_RETRY_MAX_MS: '10000',
+  });
+  const response = await post();
+  expect(response.status).toBe(202);
+  const body = await response.json();
+  await vi.waitFor(
+    async () =>
+      expect(
+        (
+          await database.notification.findUniqueOrThrow({
+            where: { id: body.data.id },
+          })
+        ).nextRetryAt,
+      ).not.toBeNull(),
+    { timeout: 10_000, interval: 100 },
+  );
+  const replay = await post();
+  expect(replay.status).toBe(200);
+  const pending = await replay.json();
+  expect(pending.data).toMatchObject({
+    id: body.data.id,
+    status: 'PENDING',
+    attemptCount: 1,
+    maxAttempts: 3,
+  });
+  expect(pending.data.nextRetryAt).not.toBeNull();
+  await vi.waitFor(
+    async () =>
+      expect(
+        (
+          await database.notification.findUniqueOrThrow({
+            where: { id: body.data.id },
+          })
+        ).status,
+      ).toBe('SENT'),
+    { timeout: 20_000, interval: 100 },
+  );
+  const attempts = await database.deliveryAttempt.findMany({
+    where: { notificationId: body.data.id },
+    orderBy: { attemptNumber: 'asc' },
+  });
+  expect(attempts.map((attempt) => attempt.status)).toEqual(['FAILED', 'SENT']);
+  expect(attempts[0]?.errorCode).toBe('PROVIDER_HTTP_503');
+  expect(await database.notification.count({ where: { organizationId } })).toBe(
+    1,
+  );
+}, 90_000);
+it('recovers a real process crash before the invocation marker and sends only once', async () => {
+  const response = await post();
+  expect(response.status).toBe(202);
+  const body = await response.json();
+  const crashed = child('apps/api/tests/kafka/worker-process.ts', {
+    WORKER_TEST_CLAIM_AND_EXIT: body.data.id,
+  });
+  expect(await exit(crashed)).toBe(87);
+  const first = await database.deliveryAttempt.findFirstOrThrow({
+    where: { notificationId: body.data.id },
+  });
+  expect(first.providerStartedAt).toBeNull();
+  expect(first.status).toBe('PROCESSING');
+  await database.$executeRaw`UPDATE "Notification" SET "processingStartedAt"=clock_timestamp()-INTERVAL '61 seconds' WHERE "id"=${body.data.id}::uuid`;
+  await worker();
+  await vi.waitFor(
+    async () =>
+      expect(
+        (
+          await database.notification.findUniqueOrThrow({
+            where: { id: body.data.id },
+          })
+        ).status,
+      ).toBe('SENT'),
+    { timeout: 20_000, interval: 100 },
+  );
+  const attempts = await database.deliveryAttempt.findMany({
+    where: { notificationId: body.data.id },
+    orderBy: { attemptNumber: 'asc' },
+  });
+  expect(attempts).toHaveLength(2);
+  expect(attempts[0]).toMatchObject({
+    status: 'FAILED',
+    errorCode: 'WORKER_BEFORE_PROVIDER',
+    providerStartedAt: null,
+  });
+  expect(attempts[1]?.status).toBe('SENT');
+  expect(attempts[1]?.providerStartedAt).not.toBeNull();
+  const replay = await post();
+  expect(replay.status).toBe(200);
+  expect((await replay.json()).data.id).toBe(body.data.id);
+}, 120_000);
 it('detects an actual worker-process crash and never resends after restart', async () => {
   const crashed = await worker(true);
   const died = exit(crashed);
@@ -217,7 +329,9 @@ it('detects an actual worker-process crash and never resends after restart', asy
       typeof message === 'object' &&
       message &&
       'type' in message &&
-      message.type === 'mock-accepted'
+      message.type === 'mock-accepted' &&
+      'notificationId' in message &&
+      message.notificationId === body.data.id
     )
       repeated++;
   });

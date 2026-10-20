@@ -6,6 +6,7 @@ import { runOutboxPublisher } from '../src/messaging/runtime.js';
 import { readMessagingConfig } from '../src/messaging/config.js';
 import { createDeliveryService } from '../src/services/delivery-service.js';
 import { createDeliveryRepository } from '../src/repositories/delivery-repository.js';
+import { isDeadLetterEvent } from '../src/messaging/event.js';
 
 // Test-only server: mandatory isolated database; provider never sends real email.
 const database = createDatabase(readTestDatabaseUrl());
@@ -30,7 +31,7 @@ const delivery = createDeliveryService(createDeliveryRepository(database), {
 // against real Kafka. This test-only pump preserves asynchronous acceptance.
 const pump = runOutboxPublisher(database, readMessagingConfig(), stop.signal, {
   publish: async (event) => {
-    await delivery.process(event);
+    if (!isDeadLetterEvent(event)) await delivery.process(event);
   },
 });
 await database.$queryRaw`SELECT 1`;

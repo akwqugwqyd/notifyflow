@@ -62,14 +62,25 @@ are readable filters for historical data, but only EMAIL can be created.
 Pagination: { page, limit, total, totalPages }. Ordering: createdAt DESC, id DESC.
 
 Attempts expose attemptNumber, status, provider, providerMessageId, sanitized
-providerResponse, errorCode/errorMessage, startedAt and finishedAt. Provider bodies
+providerResponse, errorCode/errorMessage, startedAt, finishedAt and providerStartedAt. Provider bodies
 are never persisted verbatim. UNKNOWN with PROVIDER_OUTCOME_UNKNOWN, PROVIDER_INVALID_RESPONSE, or
 STALE_PROCESSING_UNKNOWN indicates uncertain external acceptance. It is terminal
-for automatic processing; no automatic resend is attempted. Definite provider
-rejections/configuration failures are FAILED. SENT is provider acceptance only.
+for automatic processing; no automatic resend is attempted. Explicit 429/503
+rejections schedule bounded retries; permanent failures are FAILED immediately.
+SENT is provider acceptance only.
 Notification statuses: PENDING, PROCESSING, SENT, FAILED, UNKNOWN.
 The new processingStartedAt field records when a worker acquired the row.
 The internal ownership token is never exposed in API responses.
+
+Notification responses also include attemptCount, maxAttempts, nextRetryAt and
+exhaustedAt. A new notification starts with attemptCount 0 and the configured
+maximum (default 3 total attempts). PENDING with nextRetryAt means retry scheduled;
+each failed attempt remains FAILED in history while its notification waits.
+On exhausted confirmed failures, status is FAILED, exhaustedAt is set and a
+dead-letter event is recorded atomically. API idempotency replays return the same
+row/current schedule and do not create a retry. Retry settings and these fields
+cannot be supplied in notification creation payloads. Pending statistics include
+scheduled retries. See [delivery reliability](delivery-reliability.md).
 
 ## Errors
 

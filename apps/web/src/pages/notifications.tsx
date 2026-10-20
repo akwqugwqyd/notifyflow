@@ -677,6 +677,18 @@ export function NotificationDetails() {
           manually; resending may send another email.
         </div>
       )}
+      {data?.nextRetryAt && (
+        <div role="status" className="notice">
+          Attempt {data.attemptCount} of {data.maxAttempts} failed temporarily.
+          Next retry: {new Date(data.nextRetryAt).toLocaleString()}.
+        </div>
+      )}
+      {data?.exhaustedAt && (
+        <div role="alert" className="notice error">
+          Retry limit reached after {data.attemptCount} attempts. No more
+          automatic delivery attempts will be made.
+        </div>
+      )}
       {loading && <LoadingState>Loading notification…</LoadingState>}
       {data && (
         <>
@@ -718,6 +730,10 @@ export function NotificationDetails() {
                 <dd>{new Date(data.createdAt).toLocaleString()}</dd>
                 <dt>Last updated</dt>
                 <dd>{new Date(data.updatedAt).toLocaleString()}</dd>
+                <dt>Attempts used</dt>
+                <dd>
+                  {data.attemptCount} / {data.maxAttempts}
+                </dd>
               </dl>
             </section>
           </div>

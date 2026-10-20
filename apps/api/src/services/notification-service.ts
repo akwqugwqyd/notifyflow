@@ -1,12 +1,16 @@
 import { HttpError } from '../errors.js';
 import type { NotificationRepository } from '../repositories/notification-repository.js';
 import { hashToken } from '../security.js';
+import { readRetryPolicy } from './retry-policy.js';
 import type {
   CreateNotificationInput,
   ListNotificationsQuery,
 } from '../validation/notification.js';
 
-export function createNotificationService(repository: NotificationRepository) {
+export function createNotificationService(
+  repository: NotificationRepository,
+  maxAttempts = readRetryPolicy().maxAttempts,
+) {
   async function getById(id: string, organizationId: string) {
     const notification = await repository.findById(id, organizationId);
     if (!notification) throw new HttpError(404, 'Notification not found');
@@ -54,6 +58,7 @@ export function createNotificationService(repository: NotificationRepository) {
       if (input.templateId && !template)
         throw new HttpError(404, 'Template not found');
       const { notification, created } = await repository.create({
+        maxAttempts,
         organizationId,
         recipient: input.recipient,
         channel: input.channel,

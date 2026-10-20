@@ -1,9 +1,9 @@
 import { readMessagingConfig } from '../src/messaging/config.js';
-import { ensureDeliveryTopic } from '../src/messaging/kafka.js';
+import { ensureMessagingTopics } from '../src/messaging/kafka.js';
 try {
-  await ensureDeliveryTopic(readMessagingConfig());
+  await ensureMessagingTopics(readMessagingConfig());
   console.info(
-    'Notification delivery topic ready (6 partitions, replication factor 1)',
+    'Notification delivery and dead-letter topics ready (6 partitions each, replication factor 1)',
   );
 } catch {
   console.error(

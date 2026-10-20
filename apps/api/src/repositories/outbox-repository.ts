@@ -14,9 +14,10 @@ export function createOutboxRepository(
           "publicationAttempts" = "publicationAttempts" + 1
         WHERE "id" = (
           SELECT "id" FROM "OutboxEvent" WHERE "status" = 'PENDING'
+            AND "availableAt" <= CURRENT_TIMESTAMP
             AND (${organizationId ?? null}::uuid IS NULL OR "organizationId" = ${organizationId ?? null}::uuid)
             AND ("lockedUntil" IS NULL OR "lockedUntil" < CURRENT_TIMESTAMP)
-          ORDER BY "createdAt", "id" LIMIT 1 FOR UPDATE SKIP LOCKED
+          ORDER BY "availableAt", "createdAt", "id" LIMIT 1 FOR UPDATE SKIP LOCKED
         ) RETURNING *`;
       return rows[0] ?? null;
     },
@@ -34,14 +35,12 @@ export function createOutboxRepository(
       return result.count === 1;
     },
     async release(id: string, token: string) {
-      await database.outboxEvent.updateMany({
-        where: { id, lockToken: token, status: 'PENDING' },
-        data: {
-          lockToken: null,
-          lockedUntil: null,
-          lastError: 'KAFKA_PUBLISH_FAILED',
-        },
-      });
+      // Give other ready events a turn if only one topic/event is failing.
+      // The database clock also makes publication backoff survive a restart.
+      await database.$executeRaw`UPDATE "OutboxEvent" SET "lockToken"=NULL,
+        "lockedUntil"=NULL, "lastError"='KAFKA_PUBLISH_FAILED',
+        "availableAt"=GREATEST("availableAt",clock_timestamp()+INTERVAL '1 second')
+        WHERE "id"=${id}::uuid AND "lockToken"=${token}::uuid AND "status"='PENDING'`;
     },
   };
 }
