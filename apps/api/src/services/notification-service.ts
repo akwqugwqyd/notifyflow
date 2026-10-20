@@ -5,12 +5,8 @@ import type {
   CreateNotificationInput,
   ListNotificationsQuery,
 } from '../validation/notification.js';
-import type { EmailProvider, DeliveryResult } from './email-provider.js';
 
-export function createNotificationService(
-  repository: NotificationRepository,
-  provider: EmailProvider,
-) {
+export function createNotificationService(repository: NotificationRepository) {
   async function getById(id: string, organizationId: string) {
     const notification = await repository.findById(id, organizationId);
     if (!notification) throw new HttpError(404, 'Notification not found');
@@ -67,34 +63,13 @@ export function createNotificationService(
         ...(idempotencyKey ? { idempotencyKey, requestHash } : {}),
       });
       if (!created) checkReplay(notification.requestHash);
-      // Only the insert winner sends. Replays never resume or repeat a delivery.
-      if (created) {
-        const attempt = await repository.startAttempt(
-          notification.id,
-          organizationId,
-        );
-        if (attempt) {
-          let result: DeliveryResult;
-          try {
-            result = await provider.send(notification);
-          } catch {
-            result = {
-              ok: false,
-              errorCode: 'PROVIDER_OUTCOME_UNKNOWN',
-              errorMessage:
-                'Provider outcome is unknown. No automatic retry was made.',
-            };
-          }
-          await repository.finishAttempt(
-            notification.id,
-            organizationId,
-            attempt.id,
-            result,
-          );
-        }
-      }
+      // The committed row and outbox event are the acceptance boundary.
+      // Return the insertion snapshot: a fast worker must not change a new
+      // request's response from PENDING to a later state before HTTP 202.
       return {
-        notification: await getById(notification.id, organizationId),
+        notification: created
+          ? { ...notification, attempts: [] }
+          : await getById(notification.id, organizationId),
         created,
       };
     },

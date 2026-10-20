@@ -1,0 +1,2060 @@
+{
+  "kind": "measured-local-benchmark",
+  "runId": "2026-10-19T09-40-21-915Z-slow-0e3dacad",
+  "startedAt": "2026-10-19T09:40:21.925Z",
+  "finishedAt": "2026-10-19T09:41:33.449Z",
+  "config": {
+    "architecture": "async",
+    "scenario": "slow",
+    "executor": "rate",
+    "vus": 30,
+    "maxVus": 30,
+    "rate": 10,
+    "duration": "10s",
+    "durationSeconds": 10,
+    "delayMs": 2000,
+    "failEvery": 5,
+    "duplicateKeys": 1,
+    "p95Ms": 5000
+  },
+  "environment": {
+    "node": "v24.20.0",
+    "k6": "k6.exe v1.3.0 (commit/5870e99ae8, go1.25.1, windows/amd64)",
+    "platform": "win32",
+    "osRelease": "10.0.26100",
+    "cpu": "11th Gen Intel(R) Core(TM) i3-1115G4 @ 3.00GHz",
+    "logicalCpus": 4,
+    "hostMemoryBytes": 12594225152,
+    "databasePoolMax": 10,
+    "workerInstances": 2,
+    "workerConcurrencyPerInstance": 3,
+    "kafkaPartitions": 6,
+    "databaseImageId": "sha256:2d2b8998d31037bf721cfdf764d76ba74171b4fab3431b7f72c27c56ddbdf9e3",
+    "postgresVersion": "PostgreSQL 17.11 (Debian 17.11-1.pgdg13+2) on x86_64-pc-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit",
+    "databaseCpuLimit": 2,
+    "databaseMemoryLimitBytes": 1073741824,
+    "revision": "6f91451dc1957230d4e0524497d3c63610c7ed5a",
+    "dirtyWorkingTree": true
+  },
+  "organizationId": "0e84243f-20f5-4e5c-b49b-1ae598cd7295",
+  "outcome": {
+    "k6Exit": {
+      "code": 0,
+      "signal": null
+    },
+    "loadWallSeconds": 10.1072558,
+    "measurementSeconds": 10.010801299999999,
+    "processingMeasurementSeconds": 58.0911028,
+    "queueDelayMs": {
+      "p50": 19131.5,
+      "p95": 37368.799999999996,
+      "p99": 44066.40000000001
+    },
+    "database": {
+      "counts": {
+        "SENT": 100,
+        "FAILED": 0,
+        "UNKNOWN": 0,
+        "PENDING": 0,
+        "PROCESSING": 0
+      },
+      "total": 100,
+      "attempts": 100,
+      "duplicateAttempts": 0,
+      "errors": [
+        {
+          "_count": {
+            "_all": 100
+          },
+          "errorCode": null
+        }
+      ],
+      "attemptStatuses": [
+        {
+          "_count": {
+            "_all": 100
+          },
+          "status": "SENT"
+        }
+      ]
+    },
+    "provider": {
+      "calls": 100,
+      "accepted": 100,
+      "rejected": 0,
+      "aborted": 0,
+      "active": 0,
+      "maxActive": 6
+    },
+    "invariantsPassed": true,
+    "terminalNotificationsPerSecond": 1.7214340093402392,
+    "sentNotificationsPerSecond": 1.7214340093402392
+  },
+  "backendExit": {
+    "code": 0,
+    "signal": null
+  },
+  "finalDatabase": {
+    "counts": {
+      "SENT": 100,
+      "FAILED": 0,
+      "UNKNOWN": 0,
+      "PENDING": 0,
+      "PROCESSING": 0
+    },
+    "total": 100,
+    "attempts": 100,
+    "duplicateAttempts": 0,
+    "errors": [
+      {
+        "_count": {
+          "_all": 100
+        },
+        "errorCode": null
+      }
+    ],
+    "attemptStatuses": [
+      {
+        "_count": {
+          "_all": 100
+        },
+        "status": "SENT"
+      }
+    ]
+  },
+  "crash": null,
+  "k6Summary": {
+    "root_group": {
+      "name": "",
+      "path": "",
+      "id": "d41d8cd98f00b204e9800998ecf8427e",
+      "groups": [],
+      "checks": []
+    },
+    "options": {
+      "summaryTrendStats": ["avg", "min", "med", "p(95)", "p(99)", "max"],
+      "summaryTimeUnit": "",
+      "noColor": false
+    },
+    "state": {
+      "isStdOutTTY": false,
+      "isStdErrTTY": false,
+      "testRunDurationMs": 10010.8013
+    },
+    "metrics": {
+      "notification_http_latency": {
+        "type": "trend",
+        "contains": "time",
+        "values": {
+          "min": 10.0317,
+          "med": 16.173949999999998,
+          "p(95)": 46.821205,
+          "p(99)": 99.526231,
+          "max": 99.5788,
+          "avg": 20.644275000000004
+        },
+        "thresholds": {
+          "p(95)<5000": {
+            "ok": true
+          }
+        }
+      },
+      "http_req_blocked": {
+        "type": "trend",
+        "contains": "time",
+        "values": {
+          "min": 0,
+          "med": 0,
+          "p(95)": 1.127,
+          "p(99)": 2.0407,
+          "max": 3.3261,
+          "avg": 0.30066336633663365
+        }
+      },
+      "http_req_duration{expected_response:true}": {
+        "type": "trend",
+        "contains": "time",
+        "values": {
+          "min": 5.8583,
+          "med": 16.1241,
+          "p(95)": 46.7894,
+          "p(99)": 99.5257,
+          "max": 99.5788,
+          "avg": 20.497879207920793
+        }
+      },
+      "http_req_receiving": {
+        "type": "trend",
+        "contains": "time",
+        "values": {
+          "med": 0,
+          "p(95)": 0.53,
+          "p(99)": 0.5438,
+          "max": 0.6191,
+          "avg": 0.0981138613861386,
+          "min": 0
+        }
+      },
+      "http_reqs": {
+        "type": "counter",
+        "contains": "default",
+        "values": {
+          "count": 101,
+          "rate": 10.089102457762296
+        }
+      },
+      "iteration_duration": {
+        "contains": "time",
+        "values": {
+          "med": 16.2491,
+          "p(95)": 47.931,
+          "p(99)": 100.548948,
+          "max": 100.7319,
+          "avg": 21.104877000000005,
+          "min": 10.0317
+        },
+        "type": "trend"
+      },
+      "http_req_failed": {
+        "type": "rate",
+        "contains": "default",
+        "values": {
+          "rate": 0,
+          "passes": 0,
+          "fails": 101
+        }
+      },
+      "vus_max": {
+        "type": "gauge",
+        "contains": "default",
+        "values": {
+          "value": 30,
+          "min": 30,
+          "max": 30
+        }
+      },
+      "http_req_waiting": {
+        "type": "trend",
+        "contains": "time",
+        "values": {
+          "min": 5.8583,
+          "med": 15.7766,
+          "p(95)": 46.7894,
+          "p(99)": 99.0093,
+          "max": 99.5788,
+          "avg": 20.323048514851486
+        }
+      },
+      "data_received": {
+        "type": "counter",
+        "contains": "data",
+        "values": {
+          "count": 99624,
+          "rate": 9951.650923288227
+        }
+      },
+      "iterations": {
+        "type": "counter",
+        "contains": "default",
+        "values": {
+          "count": 100,
+          "rate": 9.989210354220095
+        }
+      },
+      "vus": {
+        "contains": "default",
+        "values": {
+          "value": 0,
+          "min": 0,
+          "max": 0
+        },
+        "type": "gauge"
+      },
+      "http_req_sending": {
+        "type": "trend",
+        "contains": "time",
+        "values": {
+          "min": 0,
+          "med": 0,
+          "p(95)": 0.5224,
+          "p(99)": 1.0283,
+          "max": 1.5304,
+          "avg": 0.07671683168316831
+        }
+      },
+      "http_req_connecting": {
+        "type": "trend",
+        "contains": "time",
+        "values": {
+          "max": 3.3261,
+          "avg": 0.24844554455445542,
+          "min": 0,
+          "med": 0,
+          "p(95)": 1.0214,
+          "p(99)": 2.0407
+        }
+      },
+      "idempotent_replays": {
+        "type": "counter",
+        "contains": "default",
+        "values": {
+          "count": 0,
+          "rate": 0
+        }
+      },
+      "checks": {
+        "type": "rate",
+        "contains": "default",
+        "values": {
+          "rate": 1,
+          "passes": 300,
+          "fails": 0
+        },
+        "thresholds": {
+          "rate==1": {
+            "ok": true
+          }
+        }
+      },
+      "dropped_iterations": {
+        "type": "counter",
+        "contains": "default",
+        "values": {
+          "count": 0,
+          "rate": 0
+        },
+        "thresholds": {
+          "count==0": {
+            "ok": true
+          }
+        }
+      },
+      "http_req_tls_handshaking": {
+        "type": "trend",
+        "contains": "time",
+        "values": {
+          "avg": 0,
+          "min": 0,
+          "med": 0,
+          "p(95)": 0,
+          "p(99)": 0,
+          "max": 0
+        }
+      },
+      "data_sent": {
+        "contains": "data",
+        "values": {
+          "count": 45671,
+          "rate": 4562.17226087586
+        },
+        "type": "counter"
+      },
+      "http_req_duration": {
+        "values": {
+          "p(99)": 99.5257,
+          "max": 99.5788,
+          "avg": 20.497879207920793,
+          "min": 5.8583,
+          "med": 16.1241,
+          "p(95)": 46.7894
+        },
+        "type": "trend",
+        "contains": "time"
+      },
+      "notifications_created": {
+        "values": {
+          "count": 100,
+          "rate": 9.989210354220095
+        },
+        "type": "counter",
+        "contains": "default"
+      },
+      "notification_requests": {
+        "type": "counter",
+        "contains": "default",
+        "values": {
+          "count": 100,
+          "rate": 9.989210354220095
+        }
+      },
+      "created_responses_sent": {
+        "contains": "default",
+        "values": {
+          "count": 0,
+          "rate": 0
+        },
+        "type": "counter"
+      },
+      "created_responses_failed": {
+        "type": "counter",
+        "contains": "default",
+        "values": {
+          "count": 0,
+          "rate": 0
+        }
+      },
+      "notification_http_error_rate": {
+        "type": "rate",
+        "contains": "default",
+        "values": {
+          "rate": 0,
+          "passes": 0,
+          "fails": 100
+        },
+        "thresholds": {
+          "rate<0.01": {
+            "ok": true
+          }
+        }
+      }
+    }
+  },
+  "resources": [
+    {
+      "at": "2026-10-19T09:40:26.044Z",
+      "memory": {
+        "rss": 119111680,
+        "heapTotal": 60215296,
+        "heapUsed": 32639648,
+        "external": 17855819,
+        "arrayBuffers": 8615861
+      },
+      "cpuMicroseconds": {
+        "user": 281000,
+        "system": 78000
+      },
+      "eventLoopUtilization": 0.10724326360541404,
+      "eventLoopDelayP99Ms": 34.570239,
+      "provider": {
+        "calls": 0,
+        "accepted": 0,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 0,
+        "maxActive": 0
+      }
+    },
+    {
+      "at": "2026-10-19T09:40:27.047Z",
+      "memory": {
+        "rss": 119238656,
+        "heapTotal": 60215296,
+        "heapUsed": 32803760,
+        "external": 17855859,
+        "arrayBuffers": 8615861
+      },
+      "cpuMicroseconds": {
+        "user": 0,
+        "system": 0
+      },
+      "eventLoopUtilization": 0.018366149023391832,
+      "eventLoopDelayP99Ms": 34.930687,
+      "provider": {
+        "calls": 0,
+        "accepted": 0,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 0,
+        "maxActive": 0
+      }
+    },
+    {
+      "at": "2026-10-19T09:40:28.050Z",
+      "memory": {
+        "rss": 119439360,
+        "heapTotal": 60215296,
+        "heapUsed": 32977160,
+        "external": 17855859,
+        "arrayBuffers": 8615861
+      },
+      "cpuMicroseconds": {
+        "user": 32000,
+        "system": 0
+      },
+      "eventLoopUtilization": 0.020270312715151215,
+      "eventLoopDelayP99Ms": 34.865151,
+      "provider": {
+        "calls": 0,
+        "accepted": 0,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 0,
+        "maxActive": 0
+      }
+    },
+    {
+      "at": "2026-10-19T09:40:29.055Z",
+      "memory": {
+        "rss": 119455744,
+        "heapTotal": 60215296,
+        "heapUsed": 33100456,
+        "external": 17855859,
+        "arrayBuffers": 8615861
+      },
+      "cpuMicroseconds": {
+        "user": 0,
+        "system": 0
+      },
+      "eventLoopUtilization": 0.015513630848194357,
+      "eventLoopDelayP99Ms": 38.141951,
+      "provider": {
+        "calls": 0,
+        "accepted": 0,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 0,
+        "maxActive": 0
+      }
+    },
+    {
+      "at": "2026-10-19T09:40:30.063Z",
+      "memory": {
+        "rss": 119255040,
+        "heapTotal": 60215296,
+        "heapUsed": 33225240,
+        "external": 17855859,
+        "arrayBuffers": 8615861
+      },
+      "cpuMicroseconds": {
+        "user": 15000,
+        "system": 15000
+      },
+      "eventLoopUtilization": 0.016086757551979386,
+      "eventLoopDelayP99Ms": 83.820543,
+      "provider": {
+        "calls": 0,
+        "accepted": 0,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 0,
+        "maxActive": 0
+      }
+    },
+    {
+      "at": "2026-10-19T09:40:31.060Z",
+      "memory": {
+        "rss": 123019264,
+        "heapTotal": 66506752,
+        "heapUsed": 34864648,
+        "external": 9729741,
+        "arrayBuffers": 404977
+      },
+      "cpuMicroseconds": {
+        "user": 391000,
+        "system": 235000
+      },
+      "eventLoopUtilization": 0.3515025138891352,
+      "eventLoopDelayP99Ms": 62.226431,
+      "provider": {
+        "calls": 2,
+        "accepted": 0,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 2,
+        "maxActive": 2
+      }
+    },
+    {
+      "at": "2026-10-19T09:40:32.064Z",
+      "memory": {
+        "rss": 124571648,
+        "heapTotal": 67293184,
+        "heapUsed": 42739816,
+        "external": 9934607,
+        "arrayBuffers": 609843
+      },
+      "cpuMicroseconds": {
+        "user": 125000,
+        "system": 31000
+      },
+      "eventLoopUtilization": 0.14228433499507706,
+      "eventLoopDelayP99Ms": 34.865151,
+      "provider": {
+        "calls": 2,
+        "accepted": 0,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 2,
+        "maxActive": 2
+      }
+    },
+    {
+      "at": "2026-10-19T09:40:33.068Z",
+      "memory": {
+        "rss": 133570560,
+        "heapTotal": 68341760,
+        "heapUsed": 44115104,
+        "external": 11172706,
+        "arrayBuffers": 711223
+      },
+      "cpuMicroseconds": {
+        "user": 172000,
+        "system": 63000
+      },
+      "eventLoopUtilization": 0.1976165278092325,
+      "eventLoopDelayP99Ms": 44.171263,
+      "provider": {
+        "calls": 7,
+        "accepted": 2,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 5,
+        "maxActive": 5
+      }
+    },
+    {
+      "at": "2026-10-19T09:40:34.071Z",
+      "memory": {
+        "rss": 136429568,
+        "heapTotal": 69390336,
+        "heapUsed": 41462336,
+        "external": 11150370,
+        "arrayBuffers": 689463
+      },
+      "cpuMicroseconds": {
+        "user": 47000,
+        "system": 15000
+      },
+      "eventLoopUtilization": 0.10968523004681881,
+      "eventLoopDelayP99Ms": 34.865151,
+      "provider": {
+        "calls": 7,
+        "accepted": 2,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 5,
+        "maxActive": 5
+      }
+    },
+    {
+      "at": "2026-10-19T09:40:35.071Z",
+      "memory": {
+        "rss": 138637312,
+        "heapTotal": 71487488,
+        "heapUsed": 42026816,
+        "external": 11141847,
+        "arrayBuffers": 680940
+      },
+      "cpuMicroseconds": {
+        "user": 62000,
+        "system": 94000
+      },
+      "eventLoopUtilization": 0.15125249742746397,
+      "eventLoopDelayP99Ms": 35.356671,
+      "provider": {
+        "calls": 12,
+        "accepted": 7,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 5,
+        "maxActive": 5
+      }
+    },
+    {
+      "at": "2026-10-19T09:40:36.071Z",
+      "memory": {
+        "rss": 138788864,
+        "heapTotal": 71487488,
+        "heapUsed": 48779888,
+        "external": 11335126,
+        "arrayBuffers": 874219
+      },
+      "cpuMicroseconds": {
+        "user": 63000,
+        "system": 47000
+      },
+      "eventLoopUtilization": 0.10994619425049876,
+      "eventLoopDelayP99Ms": 34.537471,
+      "provider": {
+        "calls": 12,
+        "accepted": 7,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 5,
+        "maxActive": 5
+      }
+    },
+    {
+      "at": "2026-10-19T09:40:37.072Z",
+      "memory": {
+        "rss": 140767232,
+        "heapTotal": 106352640,
+        "heapUsed": 41600312,
+        "external": 11158140,
+        "arrayBuffers": 697233
+      },
+      "cpuMicroseconds": {
+        "user": 140000,
+        "system": 31000
+      },
+      "eventLoopUtilization": 0.12810186350191904,
+      "eventLoopDelayP99Ms": 38.109183,
+      "provider": {
+        "calls": 12,
+        "accepted": 12,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 0,
+        "maxActive": 5
+      }
+    },
+    {
+      "at": "2026-10-19T09:40:38.076Z",
+      "memory": {
+        "rss": 144969728,
+        "heapTotal": 106352640,
+        "heapUsed": 50784016,
+        "external": 11398080,
+        "arrayBuffers": 937173
+      },
+      "cpuMicroseconds": {
+        "user": 94000,
+        "system": 47000
+      },
+      "eventLoopUtilization": 0.10966251084586202,
+      "eventLoopDelayP99Ms": 34.963455,
+      "provider": {
+        "calls": 16,
+        "accepted": 12,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 4,
+        "maxActive": 5
+      }
+    },
+    {
+      "at": "2026-10-19T09:40:39.076Z",
+      "memory": {
+        "rss": 151994368,
+        "heapTotal": 106352640,
+        "heapUsed": 57972272,
+        "external": 11619622,
+        "arrayBuffers": 1158715
+      },
+      "cpuMicroseconds": {
+        "user": 125000,
+        "system": 31000
+      },
+      "eventLoopUtilization": 0.10837234534601996,
+      "eventLoopDelayP99Ms": 34.766847,
+      "provider": {
+        "calls": 16,
+        "accepted": 12,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 4,
+        "maxActive": 5
+      }
+    },
+    {
+      "at": "2026-10-19T09:40:40.076Z",
+      "memory": {
+        "rss": 155131904,
+        "heapTotal": 106352640,
+        "heapUsed": 43256744,
+        "external": 11219323,
+        "arrayBuffers": 758416
+      },
+      "cpuMicroseconds": {
+        "user": 109000,
+        "system": 78000
+      },
+      "eventLoopUtilization": 0.129507610703244,
+      "eventLoopDelayP99Ms": 36.863999,
+      "provider": {
+        "calls": 19,
+        "accepted": 16,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 3,
+        "maxActive": 5
+      }
+    },
+    {
+      "at": "2026-10-19T09:40:41.079Z",
+      "memory": {
+        "rss": 155070464,
+        "heapTotal": 106352640,
+        "heapUsed": 45760120,
+        "external": 11309503,
+        "arrayBuffers": 848596
+      },
+      "cpuMicroseconds": {
+        "user": 63000,
+        "system": 32000
+      },
+      "eventLoopUtilization": 0.046188702920303484,
+      "eventLoopDelayP99Ms": 36.044799,
+      "provider": {
+        "calls": 19,
+        "accepted": 16,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 3,
+        "maxActive": 5
+      }
+    },
+    {
+      "at": "2026-10-19T09:40:42.084Z",
+      "memory": {
+        "rss": 155070464,
+        "heapTotal": 106352640,
+        "heapUsed": 47734160,
+        "external": 11325142,
+        "arrayBuffers": 864235
+      },
+      "cpuMicroseconds": {
+        "user": 16000,
+        "system": 0
+      },
+      "eventLoopUtilization": 0.034408179990805546,
+      "eventLoopDelayP99Ms": 34.930687,
+      "provider": {
+        "calls": 21,
+        "accepted": 19,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 2,
+        "maxActive": 5
+      }
+    },
+    {
+      "at": "2026-10-19T09:40:43.086Z",
+      "memory": {
+        "rss": 155348992,
+        "heapTotal": 106352640,
+        "heapUsed": 48171552,
+        "external": 11325912,
+        "arrayBuffers": 865005
+      },
+      "cpuMicroseconds": {
+        "user": 46000,
+        "system": 0
+      },
+      "eventLoopUtilization": 0.019289228665101108,
+      "eventLoopDelayP99Ms": 36.241407,
+      "provider": {
+        "calls": 21,
+        "accepted": 19,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 2,
+        "maxActive": 5
+      }
+    },
+    {
+      "at": "2026-10-19T09:40:44.090Z",
+      "memory": {
+        "rss": 157147136,
+        "heapTotal": 106352640,
+        "heapUsed": 49956320,
+        "external": 11406847,
+        "arrayBuffers": 945940
+      },
+      "cpuMicroseconds": {
+        "user": 16000,
+        "system": 31000
+      },
+      "eventLoopUtilization": 0.04259525011699615,
+      "eventLoopDelayP99Ms": 35.520511,
+      "provider": {
+        "calls": 23,
+        "accepted": 21,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 2,
+        "maxActive": 5
+      }
+    },
+    {
+      "at": "2026-10-19T09:40:45.093Z",
+      "memory": {
+        "rss": 110120960,
+        "heapTotal": 36360192,
+        "heapUsed": 33998432,
+        "external": 10936382,
+        "arrayBuffers": 475475
+      },
+      "cpuMicroseconds": {
+        "user": 94000,
+        "system": 62000
+      },
+      "eventLoopUtilization": 0.0789722540520716,
+      "eventLoopDelayP99Ms": 35.586047,
+      "provider": {
+        "calls": 23,
+        "accepted": 21,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 2,
+        "maxActive": 5
+      }
+    },
+    {
+      "at": "2026-10-19T09:40:46.096Z",
+      "memory": {
+        "rss": 112357376,
+        "heapTotal": 39505920,
+        "heapUsed": 35213832,
+        "external": 10948550,
+        "arrayBuffers": 487643
+      },
+      "cpuMicroseconds": {
+        "user": 15000,
+        "system": 0
+      },
+      "eventLoopUtilization": 0.04367109652999826,
+      "eventLoopDelayP99Ms": 34.635775,
+      "provider": {
+        "calls": 25,
+        "accepted": 23,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 2,
+        "maxActive": 5
+      }
+    },
+    {
+      "at": "2026-10-19T09:40:47.100Z",
+      "memory": {
+        "rss": 112627712,
+        "heapTotal": 39505920,
+        "heapUsed": 34313640,
+        "external": 10936941,
+        "arrayBuffers": 476034
+      },
+      "cpuMicroseconds": {
+        "user": 16000,
+        "system": 16000
+      },
+      "eventLoopUtilization": 0.022004512709514465,
+      "eventLoopDelayP99Ms": 35.094527,
+      "provider": {
+        "calls": 25,
+        "accepted": 23,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 2,
+        "maxActive": 5
+      }
+    },
+    {
+      "at": "2026-10-19T09:40:48.104Z",
+      "memory": {
+        "rss": 113643520,
+        "heapTotal": 39768064,
+        "heapUsed": 35553744,
+        "external": 11084888,
+        "arrayBuffers": 623789
+      },
+      "cpuMicroseconds": {
+        "user": 63000,
+        "system": 16000
+      },
+      "eventLoopUtilization": 0.06051275829874686,
+      "eventLoopDelayP99Ms": 34.832383,
+      "provider": {
+        "calls": 31,
+        "accepted": 25,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 6,
+        "maxActive": 6
+      }
+    },
+    {
+      "at": "2026-10-19T09:40:49.105Z",
+      "memory": {
+        "rss": 113647616,
+        "heapTotal": 39768064,
+        "heapUsed": 35961296,
+        "external": 11085658,
+        "arrayBuffers": 624559
+      },
+      "cpuMicroseconds": {
+        "user": 15000,
+        "system": 0
+      },
+      "eventLoopUtilization": 0.01831176005896698,
+      "eventLoopDelayP99Ms": 36.601855,
+      "provider": {
+        "calls": 31,
+        "accepted": 25,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 6,
+        "maxActive": 6
+      }
+    },
+    {
+      "at": "2026-10-19T09:40:50.109Z",
+      "memory": {
+        "rss": 114704384,
+        "heapTotal": 40554496,
+        "heapUsed": 35488800,
+        "external": 11144705,
+        "arrayBuffers": 683798
+      },
+      "cpuMicroseconds": {
+        "user": 78000,
+        "system": 15000
+      },
+      "eventLoopUtilization": 0.06903428107852863,
+      "eventLoopDelayP99Ms": 36.372479,
+      "provider": {
+        "calls": 37,
+        "accepted": 31,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 6,
+        "maxActive": 6
+      }
+    },
+    {
+      "at": "2026-10-19T09:40:51.114Z",
+      "memory": {
+        "rss": 114769920,
+        "heapTotal": 40554496,
+        "heapUsed": 36120384,
+        "external": 11145661,
+        "arrayBuffers": 684754
+      },
+      "cpuMicroseconds": {
+        "user": 0,
+        "system": 0
+      },
+      "eventLoopUtilization": 0.023279953044588634,
+      "eventLoopDelayP99Ms": 35.094527,
+      "provider": {
+        "calls": 37,
+        "accepted": 31,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 6,
+        "maxActive": 6
+      }
+    },
+    {
+      "at": "2026-10-19T09:40:52.119Z",
+      "memory": {
+        "rss": 115707904,
+        "heapTotal": 45273088,
+        "heapUsed": 36301160,
+        "external": 11210269,
+        "arrayBuffers": 749362
+      },
+      "cpuMicroseconds": {
+        "user": 47000,
+        "system": 31000
+      },
+      "eventLoopUtilization": 0.0682692878808318,
+      "eventLoopDelayP99Ms": 35.520511,
+      "provider": {
+        "calls": 43,
+        "accepted": 37,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 6,
+        "maxActive": 6
+      }
+    },
+    {
+      "at": "2026-10-19T09:40:53.121Z",
+      "memory": {
+        "rss": 115707904,
+        "heapTotal": 45273088,
+        "heapUsed": 36709808,
+        "external": 11211039,
+        "arrayBuffers": 750132
+      },
+      "cpuMicroseconds": {
+        "user": 16000,
+        "system": 0
+      },
+      "eventLoopUtilization": 0.0172884342292865,
+      "eventLoopDelayP99Ms": 36.700159,
+      "provider": {
+        "calls": 43,
+        "accepted": 37,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 6,
+        "maxActive": 6
+      }
+    },
+    {
+      "at": "2026-10-19T09:40:54.125Z",
+      "memory": {
+        "rss": 117276672,
+        "heapTotal": 45535232,
+        "heapUsed": 38168112,
+        "external": 11286127,
+        "arrayBuffers": 825220
+      },
+      "cpuMicroseconds": {
+        "user": 31000,
+        "system": 32000
+      },
+      "eventLoopUtilization": 0.06454305778851822,
+      "eventLoopDelayP99Ms": 36.536319,
+      "provider": {
+        "calls": 49,
+        "accepted": 43,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 6,
+        "maxActive": 6
+      }
+    },
+    {
+      "at": "2026-10-19T09:40:55.128Z",
+      "memory": {
+        "rss": 117788672,
+        "heapTotal": 45535232,
+        "heapUsed": 38595472,
+        "external": 11286897,
+        "arrayBuffers": 825990
+      },
+      "cpuMicroseconds": {
+        "user": 0,
+        "system": 0
+      },
+      "eventLoopUtilization": 0.02044091235230808,
+      "eventLoopDelayP99Ms": 36.339711,
+      "provider": {
+        "calls": 49,
+        "accepted": 43,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 6,
+        "maxActive": 6
+      }
+    },
+    {
+      "at": "2026-10-19T09:40:56.131Z",
+      "memory": {
+        "rss": 119795712,
+        "heapTotal": 46321664,
+        "heapUsed": 37734936,
+        "external": 11278050,
+        "arrayBuffers": 817143
+      },
+      "cpuMicroseconds": {
+        "user": 47000,
+        "system": 31000
+      },
+      "eventLoopUtilization": 0.0828277327221878,
+      "eventLoopDelayP99Ms": 34.603007,
+      "provider": {
+        "calls": 55,
+        "accepted": 49,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 6,
+        "maxActive": 6
+      }
+    },
+    {
+      "at": "2026-10-19T09:40:57.136Z",
+      "memory": {
+        "rss": 119799808,
+        "heapTotal": 46321664,
+        "heapUsed": 38181088,
+        "external": 11278820,
+        "arrayBuffers": 817913
+      },
+      "cpuMicroseconds": {
+        "user": 16000,
+        "system": 0
+      },
+      "eventLoopUtilization": 0.019509808242447302,
+      "eventLoopDelayP99Ms": 36.372479,
+      "provider": {
+        "calls": 55,
+        "accepted": 49,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 6,
+        "maxActive": 6
+      }
+    },
+    {
+      "at": "2026-10-19T09:40:58.137Z",
+      "memory": {
+        "rss": 120508416,
+        "heapTotal": 46845952,
+        "heapUsed": 39788904,
+        "external": 11359834,
+        "arrayBuffers": 898927
+      },
+      "cpuMicroseconds": {
+        "user": 31000,
+        "system": 0
+      },
+      "eventLoopUtilization": 0.07244878020148907,
+      "eventLoopDelayP99Ms": 35.291135,
+      "provider": {
+        "calls": 61,
+        "accepted": 55,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 6,
+        "maxActive": 6
+      }
+    },
+    {
+      "at": "2026-10-19T09:40:59.142Z",
+      "memory": {
+        "rss": 120508416,
+        "heapTotal": 46845952,
+        "heapUsed": 40152808,
+        "external": 11360219,
+        "arrayBuffers": 899312
+      },
+      "cpuMicroseconds": {
+        "user": 47000,
+        "system": 16000
+      },
+      "eventLoopUtilization": 0.022393374498310147,
+      "eventLoopDelayP99Ms": 34.865151,
+      "provider": {
+        "calls": 61,
+        "accepted": 55,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 6,
+        "maxActive": 6
+      }
+    },
+    {
+      "at": "2026-10-19T09:41:00.146Z",
+      "memory": {
+        "rss": 121835520,
+        "heapTotal": 56020992,
+        "heapUsed": 32897200,
+        "external": 11406730,
+        "arrayBuffers": 541011
+      },
+      "cpuMicroseconds": {
+        "user": 47000,
+        "system": 0
+      },
+      "eventLoopUtilization": 0.07362900972498178,
+      "eventLoopDelayP99Ms": 36.077567,
+      "provider": {
+        "calls": 66,
+        "accepted": 61,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 5,
+        "maxActive": 6
+      }
+    },
+    {
+      "at": "2026-10-19T09:41:01.150Z",
+      "memory": {
+        "rss": 120827904,
+        "heapTotal": 56020992,
+        "heapUsed": 33546144,
+        "external": 11002874,
+        "arrayBuffers": 541967
+      },
+      "cpuMicroseconds": {
+        "user": 0,
+        "system": 0
+      },
+      "eventLoopUtilization": 0.022555325754693756,
+      "eventLoopDelayP99Ms": 34.766847,
+      "provider": {
+        "calls": 66,
+        "accepted": 61,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 5,
+        "maxActive": 6
+      }
+    },
+    {
+      "at": "2026-10-19T09:41:02.152Z",
+      "memory": {
+        "rss": 121864192,
+        "heapTotal": 56020992,
+        "heapUsed": 37208176,
+        "external": 11098007,
+        "arrayBuffers": 637100
+      },
+      "cpuMicroseconds": {
+        "user": 78000,
+        "system": 0
+      },
+      "eventLoopUtilization": 0.05501571311626348,
+      "eventLoopDelayP99Ms": 35.389439,
+      "provider": {
+        "calls": 71,
+        "accepted": 66,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 5,
+        "maxActive": 6
+      }
+    },
+    {
+      "at": "2026-10-19T09:41:03.156Z",
+      "memory": {
+        "rss": 122314752,
+        "heapTotal": 56020992,
+        "heapUsed": 37624064,
+        "external": 11098777,
+        "arrayBuffers": 637870
+      },
+      "cpuMicroseconds": {
+        "user": 47000,
+        "system": 0
+      },
+      "eventLoopUtilization": 0.020540332044640477,
+      "eventLoopDelayP99Ms": 35.946495,
+      "provider": {
+        "calls": 71,
+        "accepted": 66,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 5,
+        "maxActive": 6
+      }
+    },
+    {
+      "at": "2026-10-19T09:41:04.159Z",
+      "memory": {
+        "rss": 124289024,
+        "heapTotal": 56020992,
+        "heapUsed": 35359352,
+        "external": 11143675,
+        "arrayBuffers": 682768
+      },
+      "cpuMicroseconds": {
+        "user": 46000,
+        "system": 31000
+      },
+      "eventLoopUtilization": 0.06056242332886017,
+      "eventLoopDelayP99Ms": 35.979263,
+      "provider": {
+        "calls": 76,
+        "accepted": 71,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 5,
+        "maxActive": 6
+      }
+    },
+    {
+      "at": "2026-10-19T09:41:05.163Z",
+      "memory": {
+        "rss": 124358656,
+        "heapTotal": 56020992,
+        "heapUsed": 35775128,
+        "external": 11144445,
+        "arrayBuffers": 683538
+      },
+      "cpuMicroseconds": {
+        "user": 0,
+        "system": 47000
+      },
+      "eventLoopUtilization": 0.01731339625407598,
+      "eventLoopDelayP99Ms": 34.635775,
+      "provider": {
+        "calls": 76,
+        "accepted": 71,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 5,
+        "maxActive": 6
+      }
+    },
+    {
+      "at": "2026-10-19T09:41:06.167Z",
+      "memory": {
+        "rss": 127459328,
+        "heapTotal": 56020992,
+        "heapUsed": 39615960,
+        "external": 11239762,
+        "arrayBuffers": 778855
+      },
+      "cpuMicroseconds": {
+        "user": 32000,
+        "system": 0
+      },
+      "eventLoopUtilization": 0.058742567350256014,
+      "eventLoopDelayP99Ms": 35.356671,
+      "provider": {
+        "calls": 81,
+        "accepted": 76,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 5,
+        "maxActive": 6
+      }
+    },
+    {
+      "at": "2026-10-19T09:41:07.171Z",
+      "memory": {
+        "rss": 127492096,
+        "heapTotal": 56020992,
+        "heapUsed": 34832136,
+        "external": 11134021,
+        "arrayBuffers": 673114
+      },
+      "cpuMicroseconds": {
+        "user": 31000,
+        "system": 0
+      },
+      "eventLoopUtilization": 0.02129024103028459,
+      "eventLoopDelayP99Ms": 34.930687,
+      "provider": {
+        "calls": 81,
+        "accepted": 76,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 5,
+        "maxActive": 6
+      }
+    },
+    {
+      "at": "2026-10-19T09:41:08.174Z",
+      "memory": {
+        "rss": 127660032,
+        "heapTotal": 56545280,
+        "heapUsed": 38539176,
+        "external": 11232251,
+        "arrayBuffers": 771344
+      },
+      "cpuMicroseconds": {
+        "user": 31000,
+        "system": 31000
+      },
+      "eventLoopUtilization": 0.056251036039557556,
+      "eventLoopDelayP99Ms": 35.520511,
+      "provider": {
+        "calls": 86,
+        "accepted": 81,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 5,
+        "maxActive": 6
+      }
+    },
+    {
+      "at": "2026-10-19T09:41:09.178Z",
+      "memory": {
+        "rss": 127664128,
+        "heapTotal": 56545280,
+        "heapUsed": 38946704,
+        "external": 11233021,
+        "arrayBuffers": 772114
+      },
+      "cpuMicroseconds": {
+        "user": 16000,
+        "system": 0
+      },
+      "eventLoopUtilization": 0.017300340927770105,
+      "eventLoopDelayP99Ms": 34.897919,
+      "provider": {
+        "calls": 86,
+        "accepted": 81,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 5,
+        "maxActive": 6
+      }
+    },
+    {
+      "at": "2026-10-19T09:41:10.181Z",
+      "memory": {
+        "rss": 127864832,
+        "heapTotal": 56545280,
+        "heapUsed": 37014776,
+        "external": 11148015,
+        "arrayBuffers": 687108
+      },
+      "cpuMicroseconds": {
+        "user": 78000,
+        "system": 0
+      },
+      "eventLoopUtilization": 0.0633639506497736,
+      "eventLoopDelayP99Ms": 34.603007,
+      "provider": {
+        "calls": 90,
+        "accepted": 86,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 4,
+        "maxActive": 6
+      }
+    },
+    {
+      "at": "2026-10-19T09:41:11.184Z",
+      "memory": {
+        "rss": 127864832,
+        "heapTotal": 56545280,
+        "heapUsed": 37593064,
+        "external": 11214507,
+        "arrayBuffers": 753600
+      },
+      "cpuMicroseconds": {
+        "user": 0,
+        "system": 0
+      },
+      "eventLoopUtilization": 0.01960181259336778,
+      "eventLoopDelayP99Ms": 34.668543,
+      "provider": {
+        "calls": 90,
+        "accepted": 86,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 4,
+        "maxActive": 6
+      }
+    },
+    {
+      "at": "2026-10-19T09:41:12.188Z",
+      "memory": {
+        "rss": 127864832,
+        "heapTotal": 56545280,
+        "heapUsed": 39857816,
+        "external": 11236585,
+        "arrayBuffers": 775678
+      },
+      "cpuMicroseconds": {
+        "user": 0,
+        "system": 0
+      },
+      "eventLoopUtilization": 0.03799215475824249,
+      "eventLoopDelayP99Ms": 36.765695,
+      "provider": {
+        "calls": 92,
+        "accepted": 90,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 2,
+        "maxActive": 6
+      }
+    },
+    {
+      "at": "2026-10-19T09:41:13.192Z",
+      "memory": {
+        "rss": 127864832,
+        "heapTotal": 56545280,
+        "heapUsed": 40284640,
+        "external": 11237355,
+        "arrayBuffers": 776448
+      },
+      "cpuMicroseconds": {
+        "user": 0,
+        "system": 16000
+      },
+      "eventLoopUtilization": 0.01984154026774808,
+      "eventLoopDelayP99Ms": 34.537471,
+      "provider": {
+        "calls": 92,
+        "accepted": 90,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 2,
+        "maxActive": 6
+      }
+    },
+    {
+      "at": "2026-10-19T09:41:14.196Z",
+      "memory": {
+        "rss": 127475712,
+        "heapTotal": 56545280,
+        "heapUsed": 36591632,
+        "external": 11138067,
+        "arrayBuffers": 677160
+      },
+      "cpuMicroseconds": {
+        "user": 16000,
+        "system": 0
+      },
+      "eventLoopUtilization": 0.03349710260935513,
+      "eventLoopDelayP99Ms": 34.275327,
+      "provider": {
+        "calls": 94,
+        "accepted": 92,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 2,
+        "maxActive": 6
+      }
+    },
+    {
+      "at": "2026-10-19T09:41:15.198Z",
+      "memory": {
+        "rss": 127729664,
+        "heapTotal": 56545280,
+        "heapUsed": 37134640,
+        "external": 11204466,
+        "arrayBuffers": 743559
+      },
+      "cpuMicroseconds": {
+        "user": 46000,
+        "system": 15000
+      },
+      "eventLoopUtilization": 0.024096826742253743,
+      "eventLoopDelayP99Ms": 35.192831,
+      "provider": {
+        "calls": 94,
+        "accepted": 92,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 2,
+        "maxActive": 6
+      }
+    },
+    {
+      "at": "2026-10-19T09:41:16.202Z",
+      "memory": {
+        "rss": 127729664,
+        "heapTotal": 56545280,
+        "heapUsed": 38664864,
+        "external": 11221118,
+        "arrayBuffers": 760211
+      },
+      "cpuMicroseconds": {
+        "user": 32000,
+        "system": 0
+      },
+      "eventLoopUtilization": 0.033161489196702136,
+      "eventLoopDelayP99Ms": 35.028991,
+      "provider": {
+        "calls": 95,
+        "accepted": 94,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 1,
+        "maxActive": 6
+      }
+    },
+    {
+      "at": "2026-10-19T09:41:17.204Z",
+      "memory": {
+        "rss": 127729664,
+        "heapTotal": 56545280,
+        "heapUsed": 39079336,
+        "external": 11221888,
+        "arrayBuffers": 760981
+      },
+      "cpuMicroseconds": {
+        "user": 15000,
+        "system": 16000
+      },
+      "eventLoopUtilization": 0.019769860932184517,
+      "eventLoopDelayP99Ms": 35.192831,
+      "provider": {
+        "calls": 95,
+        "accepted": 94,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 1,
+        "maxActive": 6
+      }
+    },
+    {
+      "at": "2026-10-19T09:41:18.209Z",
+      "memory": {
+        "rss": 127729664,
+        "heapTotal": 56545280,
+        "heapUsed": 40154456,
+        "external": 11228423,
+        "arrayBuffers": 767516
+      },
+      "cpuMicroseconds": {
+        "user": 16000,
+        "system": 0
+      },
+      "eventLoopUtilization": 0.025354342452814878,
+      "eventLoopDelayP99Ms": 35.258367,
+      "provider": {
+        "calls": 96,
+        "accepted": 95,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 1,
+        "maxActive": 6
+      }
+    },
+    {
+      "at": "2026-10-19T09:41:19.213Z",
+      "memory": {
+        "rss": 127729664,
+        "heapTotal": 56545280,
+        "heapUsed": 40573128,
+        "external": 11229193,
+        "arrayBuffers": 768286
+      },
+      "cpuMicroseconds": {
+        "user": 16000,
+        "system": 0
+      },
+      "eventLoopUtilization": 0.019513078244718207,
+      "eventLoopDelayP99Ms": 34.832383,
+      "provider": {
+        "calls": 96,
+        "accepted": 95,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 1,
+        "maxActive": 6
+      }
+    },
+    {
+      "at": "2026-10-19T09:41:20.216Z",
+      "memory": {
+        "rss": 127729664,
+        "heapTotal": 56545280,
+        "heapUsed": 41784800,
+        "external": 11237371,
+        "arrayBuffers": 776464
+      },
+      "cpuMicroseconds": {
+        "user": 0,
+        "system": 0
+      },
+      "eventLoopUtilization": 0.03718027221750218,
+      "eventLoopDelayP99Ms": 35.356671,
+      "provider": {
+        "calls": 97,
+        "accepted": 96,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 1,
+        "maxActive": 6
+      }
+    },
+    {
+      "at": "2026-10-19T09:41:21.219Z",
+      "memory": {
+        "rss": 127729664,
+        "heapTotal": 56545280,
+        "heapUsed": 36818152,
+        "external": 11205031,
+        "arrayBuffers": 744124
+      },
+      "cpuMicroseconds": {
+        "user": 31000,
+        "system": 0
+      },
+      "eventLoopUtilization": 0.023213962803115863,
+      "eventLoopDelayP99Ms": 36.503551,
+      "provider": {
+        "calls": 97,
+        "accepted": 96,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 1,
+        "maxActive": 6
+      }
+    },
+    {
+      "at": "2026-10-19T09:41:22.221Z",
+      "memory": {
+        "rss": 127819776,
+        "heapTotal": 56545280,
+        "heapUsed": 37918464,
+        "external": 11211565,
+        "arrayBuffers": 750658
+      },
+      "cpuMicroseconds": {
+        "user": 47000,
+        "system": 15000
+      },
+      "eventLoopUtilization": 0.02578233827945865,
+      "eventLoopDelayP99Ms": 34.471935,
+      "provider": {
+        "calls": 98,
+        "accepted": 97,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 1,
+        "maxActive": 6
+      }
+    },
+    {
+      "at": "2026-10-19T09:41:23.227Z",
+      "memory": {
+        "rss": 127819776,
+        "heapTotal": 56545280,
+        "heapUsed": 38351936,
+        "external": 11212335,
+        "arrayBuffers": 751428
+      },
+      "cpuMicroseconds": {
+        "user": 15000,
+        "system": 0
+      },
+      "eventLoopUtilization": 0.01863200927811924,
+      "eventLoopDelayP99Ms": 34.570239,
+      "provider": {
+        "calls": 98,
+        "accepted": 97,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 1,
+        "maxActive": 6
+      }
+    },
+    {
+      "at": "2026-10-19T09:41:24.227Z",
+      "memory": {
+        "rss": 127819776,
+        "heapTotal": 56545280,
+        "heapUsed": 39065472,
+        "external": 11217995,
+        "arrayBuffers": 757088
+      },
+      "cpuMicroseconds": {
+        "user": 78000,
+        "system": 0
+      },
+      "eventLoopUtilization": 0.022216598495465024,
+      "eventLoopDelayP99Ms": 34.471935,
+      "provider": {
+        "calls": 98,
+        "accepted": 98,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 0,
+        "maxActive": 6
+      }
+    },
+    {
+      "at": "2026-10-19T09:41:25.235Z",
+      "memory": {
+        "rss": 127799296,
+        "heapTotal": 56545280,
+        "heapUsed": 39940112,
+        "external": 11221284,
+        "arrayBuffers": 760377
+      },
+      "cpuMicroseconds": {
+        "user": 0,
+        "system": 0
+      },
+      "eventLoopUtilization": 0.024561099406596988,
+      "eventLoopDelayP99Ms": 35.028991,
+      "provider": {
+        "calls": 99,
+        "accepted": 98,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 1,
+        "maxActive": 6
+      }
+    },
+    {
+      "at": "2026-10-19T09:41:26.239Z",
+      "memory": {
+        "rss": 127852544,
+        "heapTotal": 56545280,
+        "heapUsed": 40576560,
+        "external": 11227494,
+        "arrayBuffers": 766587
+      },
+      "cpuMicroseconds": {
+        "user": 0,
+        "system": 0
+      },
+      "eventLoopUtilization": 0.02106161783442257,
+      "eventLoopDelayP99Ms": 34.963455,
+      "provider": {
+        "calls": 99,
+        "accepted": 98,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 1,
+        "maxActive": 6
+      }
+    },
+    {
+      "at": "2026-10-19T09:41:27.244Z",
+      "memory": {
+        "rss": 127852544,
+        "heapTotal": 56545280,
+        "heapUsed": 41641744,
+        "external": 11233643,
+        "arrayBuffers": 772736
+      },
+      "cpuMicroseconds": {
+        "user": 16000,
+        "system": 16000
+      },
+      "eventLoopUtilization": 0.028417747109578277,
+      "eventLoopDelayP99Ms": 34.275327,
+      "provider": {
+        "calls": 100,
+        "accepted": 99,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 1,
+        "maxActive": 6
+      }
+    },
+    {
+      "at": "2026-10-19T09:41:28.246Z",
+      "memory": {
+        "rss": 127852544,
+        "heapTotal": 56545280,
+        "heapUsed": 42031960,
+        "external": 11299949,
+        "arrayBuffers": 839042
+      },
+      "cpuMicroseconds": {
+        "user": 47000,
+        "system": 0
+      },
+      "eventLoopUtilization": 0.018928600695791272,
+      "eventLoopDelayP99Ms": 35.979263,
+      "provider": {
+        "calls": 100,
+        "accepted": 99,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 1,
+        "maxActive": 6
+      }
+    },
+    {
+      "at": "2026-10-19T09:41:29.250Z",
+      "memory": {
+        "rss": 127885312,
+        "heapTotal": 56545280,
+        "heapUsed": 42653912,
+        "external": 11308826,
+        "arrayBuffers": 847919
+      },
+      "cpuMicroseconds": {
+        "user": 0,
+        "system": 16000
+      },
+      "eventLoopUtilization": 0.02087617250715832,
+      "eventLoopDelayP99Ms": 34.570239,
+      "provider": {
+        "calls": 100,
+        "accepted": 100,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 0,
+        "maxActive": 6
+      }
+    },
+    {
+      "at": "2026-10-19T09:41:30.253Z",
+      "memory": {
+        "rss": 127885312,
+        "heapTotal": 56545280,
+        "heapUsed": 42788912,
+        "external": 11308826,
+        "arrayBuffers": 847919
+      },
+      "cpuMicroseconds": {
+        "user": 0,
+        "system": 0
+      },
+      "eventLoopUtilization": 0.013366944380904952,
+      "eventLoopDelayP99Ms": 34.930687,
+      "provider": {
+        "calls": 100,
+        "accepted": 100,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 0,
+        "maxActive": 6
+      }
+    },
+    {
+      "at": "2026-10-19T09:41:31.257Z",
+      "memory": {
+        "rss": 128131072,
+        "heapTotal": 40816640,
+        "heapUsed": 37452136,
+        "external": 11202363,
+        "arrayBuffers": 741456
+      },
+      "cpuMicroseconds": {
+        "user": 0,
+        "system": 15000
+      },
+      "eventLoopUtilization": 0.027481626658418225,
+      "eventLoopDelayP99Ms": 37.421055,
+      "provider": {
+        "calls": 100,
+        "accepted": 100,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 0,
+        "maxActive": 6
+      }
+    },
+    {
+      "at": "2026-10-19T09:41:32.261Z",
+      "memory": {
+        "rss": 128131072,
+        "heapTotal": 40816640,
+        "heapUsed": 37544000,
+        "external": 11202363,
+        "arrayBuffers": 741456
+      },
+      "cpuMicroseconds": {
+        "user": 0,
+        "system": 0
+      },
+      "eventLoopUtilization": 0.01208948808906512,
+      "eventLoopDelayP99Ms": 35.749887,
+      "provider": {
+        "calls": 100,
+        "accepted": 100,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 0,
+        "maxActive": 6
+      }
+    },
+    {
+      "at": "2026-10-19T09:41:33.263Z",
+      "memory": {
+        "rss": 128262144,
+        "heapTotal": 41865216,
+        "heapUsed": 37245072,
+        "external": 11202363,
+        "arrayBuffers": 738612
+      },
+      "cpuMicroseconds": {
+        "user": 31000,
+        "system": 0
+      },
+      "eventLoopUtilization": 0.01068631064343602,
+      "eventLoopDelayP99Ms": 34.897919,
+      "provider": {
+        "calls": 100,
+        "accepted": 100,
+        "rejected": 0,
+        "aborted": 0,
+        "active": 0,
+        "maxActive": 6
+      }
+    }
+  ],
+  "diagnosticFiles": [
+    "backend-slow.log",
+    "k6-summary.json",
+    "k6.log",
+    "resources.jsonl"
+  ],
+  "problem": null,
+  "limitations": [
+    "Synthetic provider and synthetic data; no real email delivery.",
+    "Shared local host, not a production capacity measurement.",
+    "HTTP success does not imply successful delivery.",
+    "Throughput denominator includes k6 graceful completion; setup/migrations are excluded.",
+    "Process CPU/lag samples are observations, not a database/query profiler."
+  ]
+}

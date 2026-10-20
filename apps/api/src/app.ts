@@ -5,11 +5,10 @@ import { requestLogger } from './middleware/request-logger.js';
 import { healthRouter } from './routes/health.js';
 import { createNotificationRepository } from './repositories/notification-repository.js';
 import { createNotificationRouter } from './routes/notifications.js';
-import { createNotificationService } from './services/notification-service.js';
 import {
-  createResendProvider,
-  type EmailProvider,
-} from './services/email-provider.js';
+  createNotificationService,
+  type NotificationService,
+} from './services/notification-service.js';
 import { getDatabase } from './database.js';
 import type { PrismaClient } from './generated/prisma/client.js';
 import { createAuth } from './middleware/auth.js';
@@ -20,7 +19,8 @@ import { createManagementRepository } from './repositories/management-repository
 export function createApp(
   options: {
     getClient?: () => PrismaClient;
-    provider?: EmailProvider;
+    notificationService?: NotificationService;
+    creationStatus?: 201 | 202;
     getAdminConfig?: () => AdminConfig;
   } = {},
 ) {
@@ -49,10 +49,9 @@ export function createApp(
     auth.authenticate,
     auth.requireOrganization,
     createNotificationRouter(
-      createNotificationService(
-        createNotificationRepository(getClient),
-        options.provider ?? createResendProvider(),
-      ),
+      options.notificationService ??
+        createNotificationService(createNotificationRepository(getClient)),
+      options.creationStatus ?? 202,
     ),
   );
   app.use(notFound);

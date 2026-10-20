@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
   api,
@@ -47,6 +47,13 @@ const statDefinitions: {
     icon: 'alert',
     tone: 'red',
     note: 'Review delivery attempts',
+  },
+  {
+    key: 'unknown',
+    label: 'Unknown',
+    icon: 'alert',
+    tone: 'amber',
+    note: 'Manual reconciliation required',
   },
   {
     key: 'pending',
@@ -158,7 +165,7 @@ export function Dashboard() {
               <div
                 className="distribution-bar"
                 role="img"
-                aria-label={`Notification distribution: ${data.stats.sent} sent, ${data.stats.failed} failed, ${data.stats.pending} pending, ${data.stats.processing} processing`}
+                aria-label={`Notification distribution: ${data.stats.sent} sent, ${data.stats.failed} failed, ${data.stats.unknown} unknown, ${data.stats.pending} pending, ${data.stats.processing} processing`}
               >
                 {statDefinitions.slice(1).map((stat) => (
                   <span
@@ -419,7 +426,9 @@ export function SendNotification() {
                     ? 'Email accepted by provider.'
                     : sent.status === 'FAILED'
                       ? 'Email request failed.'
-                      : 'Notification recorded; check its current status.'}
+                      : sent.status === 'UNKNOWN'
+                        ? 'Delivery outcome unknown; do not automatically resend.'
+                        : 'Notification accepted; delivery is queued.'}
                 </strong>
                 <p>
                   Notification ID: <code>{sent.id}</code>
@@ -553,9 +562,11 @@ export function History() {
               }}
             >
               <option value="">All statuses</option>
-              {['PENDING', 'PROCESSING', 'SENT', 'FAILED'].map((value) => (
-                <option key={value}>{value}</option>
-              ))}
+              {['PENDING', 'PROCESSING', 'SENT', 'FAILED', 'UNKNOWN'].map(
+                (value) => (
+                  <option key={value}>{value}</option>
+                ),
+              )}
             </select>
           </div>
           <div className="filter-field">
@@ -635,6 +646,11 @@ export function NotificationDetails() {
           ).data
         : null,
   );
+  useEffect(() => {
+    if (data?.status !== 'PENDING' && data?.status !== 'PROCESSING') return;
+    const timer = setTimeout(reload, 2_000);
+    return () => clearTimeout(timer);
+  }, [data?.status, data?.updatedAt, reload]);
   return (
     <>
       <Link className="back-link" to="/notifications">
@@ -655,6 +671,12 @@ export function NotificationDetails() {
         </button>
       </div>
       <ErrorMessage error={error} />
+      {data?.status === 'UNKNOWN' && (
+        <div role="alert" className="notice error">
+          Provider acceptance could not be determined. Reconcile this delivery
+          manually; resending may send another email.
+        </div>
+      )}
       {loading && <LoadingState>Loading notification…</LoadingState>}
       {data && (
         <>
@@ -713,7 +735,10 @@ export function NotificationDetails() {
             </div>
             {!data.attempts?.length && (
               <EmptyState title="No delivery attempts yet" icon="clock">
-                <p>Existing legacy notifications are not automatically sent.</p>
+                <p>
+                  Queued notifications appear here when a worker starts
+                  delivery. Legacy notifications are not automatically sent.
+                </p>
               </EmptyState>
             )}
             <div className="attempt-timeline">

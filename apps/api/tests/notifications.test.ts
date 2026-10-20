@@ -22,7 +22,8 @@ const notification = {
   idempotencyKey: null,
   requestHash: null,
   templateId: null,
-  status: 'SENT' as const,
+  status: 'PENDING' as const,
+  processingStartedAt: null,
   createdAt: new Date(),
   updatedAt: new Date(),
   attempts: [],
@@ -60,9 +61,9 @@ describe('notification HTTP validation and serialization', () => {
       .post(endpoint)
       .set('Idempotency-Key', 'request-1')
       .send(payload)
-      .expect(201);
+      .expect(202);
     expect(result.headers.location).toBe(endpoint + '/' + notification.id);
-    expect(result.body.data.status).toBe('SENT');
+    expect(result.body.data.status).toBe('PENDING');
     expect(service.create).toHaveBeenCalledWith(
       payload,
       organizationId,
@@ -85,7 +86,7 @@ describe('notification HTTP validation and serialization', () => {
         subject: ' Welcome ',
         message: ' Hello!\n',
       })
-      .expect(201);
+      .expect(202);
     expect(service.create).toHaveBeenCalledWith(
       { ...payload, message: ' Hello!\n' },
       organizationId,
@@ -131,7 +132,7 @@ describe('notification HTTP validation and serialization', () => {
     await request(app)
       .post(endpoint)
       .send({ recipient: payload.recipient, channel: 'EMAIL', templateId })
-      .expect(201);
+      .expect(202);
     expect(service.create).toHaveBeenCalledWith(
       { recipient: payload.recipient, channel: 'EMAIL', templateId },
       organizationId,
@@ -212,7 +213,7 @@ describe('notification HTTP validation and serialization', () => {
     'limit=0',
     'limit=101',
     'limit=foo',
-    'status=UNKNOWN',
+    'status=INVALID',
     'channel=OTHER',
     'page=1&page=2',
     'limit[]=1',

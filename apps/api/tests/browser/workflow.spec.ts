@@ -83,7 +83,9 @@ test('local administrator completes the notification workflow in a browser', asy
       .getByRole('button', { name: 'Send notification', exact: true })
       .click();
     await expect(
-      page.getByText('Email accepted by provider.', { exact: true }),
+      page.getByText('Notification accepted; delivery is queued.', {
+        exact: true,
+      }),
     ).toBeVisible();
     await page
       .getByRole('link', { name: 'View notification and delivery attempts →' })

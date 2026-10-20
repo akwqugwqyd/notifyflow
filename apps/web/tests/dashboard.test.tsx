@@ -47,13 +47,20 @@ beforeEach(() => {
     if (path === '/api/admin/organizations') return json({ data: [org] });
     if (path === '/api/v1/stats')
       return json({
-        data: { total: 27, sent: 20, failed: 3, pending: 2, processing: 2 },
+        data: {
+          total: 27,
+          sent: 20,
+          failed: 3,
+          pending: 2,
+          processing: 2,
+          unknown: 0,
+        },
       });
     if (path === '/api/v1/templates') return json({ data: [] });
     if (path === '/api/v1/notifications' && options?.method === 'POST')
       return serverError
         ? json({ error: { message: 'Database unavailable' } }, 503)
-        : json({ data: notification }, 201);
+        : json({ data: { ...notification, status: 'PENDING' } }, 202);
     if (path.startsWith('/api/v1/notifications?'))
       return json({
         data: [notification],
@@ -119,7 +126,7 @@ describe('dashboard connected through the centralized API client', () => {
     ).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Send notification' }));
     expect(
-      await screen.findByText('Email accepted by provider.'),
+      await screen.findByText('Notification accepted; delivery is queued.'),
     ).toBeInTheDocument();
     const call = fetcher.mock.calls.find(
       ([url, options]) =>
@@ -152,6 +159,31 @@ describe('dashboard connected through the centralized API client', () => {
     );
     expect(screen.getByRole('button', { name: 'Next' })).toBeDisabled();
   });
+  it('keeps polling an unchanged queued status and stops after delivery', async () => {
+    const fallback = fetcher.getMockImplementation()!;
+    let reads = 0;
+    fetcher.mockImplementation(async (url, options) => {
+      if (String(url) !== '/api/v1/notifications/notification-1')
+        return fallback(url, options);
+      reads++;
+      return new Response(
+        JSON.stringify({
+          data: {
+            ...notification,
+            status: reads < 3 ? 'PENDING' : 'SENT',
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    });
+    mount('/notifications/notification-1');
+    expect(await screen.findByText('PENDING')).toBeInTheDocument();
+    expect(
+      await screen.findByText('SENT', {}, { timeout: 6_000 }),
+    ).toBeInTheDocument();
+    await new Promise((resolve) => setTimeout(resolve, 2_200));
+    expect(reads).toBe(3);
+  }, 10_000);
   it('rejects blank content locally and displays backend errors', async () => {
     mount('/send');
     const user = userEvent.setup();

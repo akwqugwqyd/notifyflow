@@ -92,7 +92,8 @@ export default function () {
   );
   requests.add(1);
   latency.add(response.timings.duration);
-  httpErrors.add(response.status !== 200 && response.status !== 201);
+  const creationStatus = config.architecture === 'async' ? 202 : 201;
+  httpErrors.add(response.status !== 200 && response.status !== creationStatus);
   let notification;
   try {
     notification = response.json('data');
@@ -101,15 +102,18 @@ export default function () {
   }
   const replay = config.scenario === 'duplicates' && response.status === 200;
   check(response, {
-    'creation or allowed duplicate replay': (r) => r.status === 201 || replay,
+    'creation or allowed duplicate replay': (r) =>
+      r.status === creationStatus || replay,
     'notification response is valid': () =>
       typeof notification?.id === 'string' &&
       Array.isArray(notification.attempts),
     'delivery outcome matches scenario': () => {
       if (replay)
-        return ['PENDING', 'PROCESSING', 'SENT', 'FAILED'].includes(
+        return ['PENDING', 'PROCESSING', 'SENT', 'FAILED', 'UNKNOWN'].includes(
           notification?.status,
         );
+      if (config.architecture === 'async')
+        return notification?.status === 'PENDING';
       if (config.scenario === 'failure' || config.scenario === 'timeout')
         return notification?.status === 'FAILED';
       if (config.scenario === 'mixed')
@@ -117,7 +121,7 @@ export default function () {
       return notification?.status === 'SENT';
     },
   });
-  created.add(response.status === 201 ? 1 : 0);
+  created.add(response.status === creationStatus ? 1 : 0);
   replays.add(replay ? 1 : 0);
   sent.add(response.status === 201 && notification?.status === 'SENT' ? 1 : 0);
   failed.add(

@@ -30,6 +30,28 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     services:
+      kafka:
+        image: apache/kafka:3.9.1
+        env:
+          CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
+          KAFKA_NODE_ID: 1
+          KAFKA_PROCESS_ROLES: broker,controller
+          KAFKA_LISTENERS: INTERNAL://:29092,EXTERNAL://:9092,CONTROLLER://:9093
+          KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:29092,EXTERNAL://127.0.0.1:19092
+          KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+          KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+          KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+          KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+          KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+          KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+          KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+          KAFKA_AUTO_CREATE_TOPICS_ENABLE: 'false'
+          KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+          KAFKA_HEAP_OPTS: -Xms256m -Xmx512m
+        ports: ['127.0.0.1:19092:9092']
+        options: >-
+          --health-cmd "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:29092 --list"
+          --health-interval 10s --health-timeout 10s --health-retries 15
       postgres:
         image: postgres:17
         env:
@@ -45,6 +67,7 @@ jobs:
           --health-timeout 3s
           --health-retries 10
     env:
+      TEST_KAFKA_BROKERS: 127.0.0.1:19092
       TEST_DATABASE_URL: postgresql://notifyflow_ci:${{ github.run_id }}_${{ github.run_attempt }}_local_ci@127.0.0.1:5432/notifyflow_ci_test
     steps:
       - uses: actions/checkout@v6
@@ -56,5 +79,6 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run test:integration
+      - run: npm run test:kafka
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e

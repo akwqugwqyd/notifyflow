@@ -38,7 +38,7 @@ localStorage, frontend environment variables, source code or logs.
 | DELETE | /api/admin/organizations/:id/api-keys/:keyId | Admin + CSRF                            | 204; revocation is repeat-safe                                         |
 | GET    | /api/v1/templates                            | Admin + organization                    | Template array                                                         |
 | POST   | /api/v1/templates                            | Admin + organization + CSRF             | { name, subject, message }; 201 template                               |
-| GET    | /api/v1/stats                                | Organization key or scoped admin        | total, sent, failed, pending, processing                               |
+| GET    | /api/v1/stats                                | Organization key or scoped admin        | total, sent, failed, pending, processing, unknown                      |
 | POST   | /api/v1/notifications                        | Organization key or scoped admin + CSRF | Notification creation; optional Idempotency-Key                        |
 | GET    | /api/v1/notifications                        | Organization key or scoped admin        | Filtered paginated array                                               |
 | GET    | /api/v1/notifications/:id                    | Organization key or scoped admin        | Notification plus attempts, scoped 404 for another tenant              |
@@ -51,9 +51,9 @@ and provider details are never accepted from callers.
 
 Idempotency-Key is optional, 1..200 printable ASCII characters without spaces.
 Scope is organization + key, retained with the notification. Only the insertion
-winner sends. Identical validated requests return the existing record with HTTP
-200; changed payloads return 409. First creation returns HTTP 201 even for a FAILED
-send, because the resource exists. Replays may observe PENDING/PROCESSING and must
+winner creates an outbox event. Identical validated requests return the existing record with HTTP
+200; changed payloads return 409. First creation returns HTTP 202 Accepted with PENDING after the notification
+and outbox event commit atomically. No provider call is made in the HTTP handler. Replays may observe PENDING/PROCESSING and must
 use GET to observe completion; they never trigger another delivery.
 
 List query: page (default 1, max 1,000,000), limit (default 20, max 100), optional
@@ -63,8 +63,13 @@ Pagination: { page, limit, total, totalPages }. Ordering: createdAt DESC, id DES
 
 Attempts expose attemptNumber, status, provider, providerMessageId, sanitized
 providerResponse, errorCode/errorMessage, startedAt and finishedAt. Provider bodies
-are never persisted verbatim. FAILED with PROVIDER_OUTCOME_UNKNOWN indicates
-uncertain external acceptance, not proof that no email was sent.
+are never persisted verbatim. UNKNOWN with PROVIDER_OUTCOME_UNKNOWN, PROVIDER_INVALID_RESPONSE, or
+STALE_PROCESSING_UNKNOWN indicates uncertain external acceptance. It is terminal
+for automatic processing; no automatic resend is attempted. Definite provider
+rejections/configuration failures are FAILED. SENT is provider acceptance only.
+Notification statuses: PENDING, PROCESSING, SENT, FAILED, UNKNOWN.
+The new processingStartedAt field records when a worker acquired the row.
+The internal ownership token is never exposed in API responses.
 
 ## Errors
 

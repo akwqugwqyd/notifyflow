@@ -10,6 +10,14 @@ import {
   readBenchmarkConfig,
 } from './config.js';
 import { createMockProvider } from './mock-provider.js';
+import type { EmailProvider } from '../src/services/email-provider.js';
+import { createSynchronousService } from './synchronous-service.js';
+import { createSynchronousRepository } from './synchronous-repository.js';
+import { readMessagingConfig } from '../src/messaging/config.js';
+import {
+  startDeliveryWorker,
+  runOutboxPublisher,
+} from '../src/messaging/runtime.js';
 
 if (!process.send || !process.env.BENCH_RUN_ID || !process.env.BENCH_OUTPUT_DIR)
   throw new Error('Start this isolated server through npm run bench');
@@ -54,37 +62,75 @@ app.get('/__benchmark', (_req, res) => {
     provider: mock.stats,
   });
 });
+const provider: EmailProvider = {
+  async send(input) {
+    const result = await mock.provider.send(input);
+    if (config.scenario === 'crash' && result.ok) {
+      // Deliberately skip graceful cleanup AFTER fake provider acceptance and
+      // BEFORE service.finishAttempt. Never executed by the production server.
+      writeFileSync(
+        join(output, 'injected-crash.json'),
+        JSON.stringify(
+          {
+            event: 'mock_accepted_before_database_finish',
+            notificationId: input.id,
+            at: new Date().toISOString(),
+            exitCode: 86,
+            resources: sample(),
+          },
+          null,
+          2,
+        ),
+      );
+      process.exit(86);
+    }
+    return result;
+  },
+};
+const stop = new AbortController();
+const pipelineClients = [
+  createDatabase(benchmarkDatabaseUrl),
+  createDatabase(benchmarkDatabaseUrl),
+];
+const closers: Array<() => Promise<void>> = [];
+let publisher: Promise<void> = Promise.resolve();
+if (config.architecture === 'async') {
+  const messaging = readMessagingConfig({
+    KAFKA_BROKERS: '127.0.0.1:19592',
+    KAFKA_TOPIC: 'notifyflow.benchmark.' + process.env.BENCH_RUN_ID,
+    KAFKA_GROUP_ID: 'notifyflow.benchmark.' + process.env.BENCH_RUN_ID,
+    WORKER_CONCURRENCY: '3',
+  });
+  closers.push(
+    ...(await Promise.all(
+      pipelineClients.map((client) =>
+        startDeliveryWorker(client, messaging, provider, stop.signal),
+      ),
+    )),
+  );
+  publisher = runOutboxPublisher(
+    database,
+    messaging,
+    stop.signal,
+    undefined,
+    process.env.BENCH_ORGANIZATION_ID,
+  );
+}
 app.use(
   createApp({
     getClient: () => database,
     getAdminConfig: () => {
       throw new Error('Administrator login is disabled in benchmarks');
     },
-    provider: {
-      async send(input) {
-        const result = await mock.provider.send(input);
-        if (config.scenario === 'crash' && result.ok) {
-          // Deliberately skip graceful cleanup AFTER fake provider acceptance and
-          // BEFORE service.finishAttempt. Never executed by the production server.
-          writeFileSync(
-            join(output, 'injected-crash.json'),
-            JSON.stringify(
-              {
-                event: 'mock_accepted_before_database_finish',
-                notificationId: input.id,
-                at: new Date().toISOString(),
-                exitCode: 86,
-                resources: sample(),
-              },
-              null,
-              2,
-            ),
-          );
-          process.exit(86);
+    ...(config.architecture === 'sync'
+      ? {
+          notificationService: createSynchronousService(
+            createSynchronousRepository(() => database),
+            provider,
+          ),
+          creationStatus: 201 as const,
         }
-        return result;
-      },
-    },
+      : {}),
   }),
 );
 await database.$queryRaw`SELECT 1`;
@@ -95,20 +141,27 @@ server.on('error', (error) => {
   console.error(error.name);
   process.exit(1);
 });
-process.on('message', (message) => {
-  if (message === 'stop') {
-    server.close(() => {
-      void database.$disconnect().then(() => process.exit(0));
-    });
-  }
-});
-// A killed runner must not leave an orphan benchmark listener behind.
-process.on('disconnect', () => {
+let closing = false;
+function close() {
+  if (closing) return;
+  closing = true;
+  stop.abort();
   server.close(() => {
-    void database.$disconnect().then(() => process.exit(0));
+    void Promise.all([...closers.map((fn) => fn()), publisher]).then(
+      async () => {
+        await Promise.all(
+          [database, ...pipelineClients].map((client) => client.$disconnect()),
+        );
+        process.exit(0);
+      },
+    );
   });
-  setTimeout(() => process.exit(1), 5_000).unref();
+  setTimeout(() => process.exit(1), 20_000).unref();
+}
+process.on('message', (message) => {
+  if (message === 'stop') close();
 });
+process.on('disconnect', close);
 process.on('exit', () => {
   clearInterval(timer);
   lag.disable();

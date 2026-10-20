@@ -1,24 +1,28 @@
-# Synchronous delivery benchmarks
+# Synchronous and asynchronous delivery benchmarks
 
 This suite measures the existing authenticated `POST /api/v1/notifications`
-endpoint. It keeps the modular monolith and synchronous delivery architecture.
-No queue, worker, schema change, production mock switch, or real email is added.
+endpoint. The default async mode uses the transactional outbox, real isolated
+Kafka and two worker instances with a network-free mock provider. Sync mode uses
+a frozen benchmark-only pre-Kafka service/repository for comparison. There is
+no production mode switch, and no real email is sent.
 
 ## Safety boundaries
 
-- A separate Compose project, `notifyflow-benchmark`, owns PostgreSQL on
+- A separate Compose project, `notifyflow-benchmark`, owns a disposable Kafka
+  broker on `127.0.0.1:19592` and PostgreSQL on
   `127.0.0.1:5544`. The database is exactly `notifyflow_benchmark_test`, with
   synthetic credentials declared in `infra/compose.benchmark.yml`.
 - It never loads `infra/.env`, `apps/api/.env`, or `.env.test`. The database URL
   is fixed in benchmark code; `DATABASE_URL` cannot redirect the benchmark.
   Before migrations, the runner checks the Docker project, bound port, database
   name, and database user. It uses a separate Prisma config that loads no env file.
-- Development PostgreSQL on 5432 and integration-test PostgreSQL on 5433 are
+- Development PostgreSQL/Kafka on 5432/9092 and test resources on 5433/19092 are
   untouched. No reset, truncate, or development database migration is performed.
 - Each run creates its own organization and API key using existing repository
   functions. Requests exercise real bearer-key authentication, validation,
   idempotency, transactions, and attempt tracking. The key is revoked at the end.
-- The benchmark-only server listens on `127.0.0.1:3200`. k6 verifies a matching
+- The benchmark-only server listens on `127.0.0.1:3200`. Async mode uses a
+  run-specific topic/group and scopes outbox publication to the run organization. k6 verifies a matching
   run marker before sending notifications. There is no arbitrary target URL.
 - The existing Resend transport receives a **network-free fetch replacement**
   and dummy credentials. It parses fake HTTP responses and retains its actual
@@ -44,7 +48,7 @@ Run from the repository root in PowerShell:
 npm.cmd ci
 docker version
 k6 version
-npm.cmd run bench:db:up
+npm.cmd run bench:async:up
 npm.cmd run bench
 ```
 
@@ -62,6 +66,7 @@ $env:BENCH_K6_BINARY = 'C:\tools\k6-v1.3.0-windows-amd64\k6.exe'
 
 No installer runs automatically. Missing k6/Docker causes an explicit failure;
 missing k6 is detected before migrations. The crash experiment does not need k6.
+For sync-only tests, `bench:db:up` starts PostgreSQL without Kafka.
 The commands build a separate JavaScript target in `.cache/benchmark-build`
 and run it with Node, without the development watch server. Existing API and
 frontend processes can remain running on their own ports.
@@ -69,6 +74,7 @@ frontend processes can remain running on their own ports.
 ## Configuring load
 
 ```powershell
+$env:BENCH_ARCHITECTURE = 'async' # sync for the frozen baseline
 $env:BENCH_SCENARIO = 'normal'
 $env:BENCH_EXECUTOR = 'rate'
 $env:BENCH_RATE = '20'
@@ -80,6 +86,7 @@ npm.cmd run bench
 
 | Variable               | Default                     | Meaning                                                         |
 | ---------------------- | --------------------------- | --------------------------------------------------------------- |
+| `BENCH_ARCHITECTURE`   | `async`                     | `async` or `sync` (benchmark only)                              |
 | `BENCH_SCENARIO`       | `normal`                    | Provider/workload scenario below                                |
 | `BENCH_EXECUTOR`       | `rate`                      | `rate` fixes arrival rate; `vus` fixes concurrent virtual users |
 | `BENCH_RATE`           | `10`                        | Target notification requests/second in rate mode; maximum 500   |
@@ -96,6 +103,12 @@ With `rate`, iterations arrive independently of response time. If all available
 VUs are busy, k6 records dropped iterations. With `vus`, each user waits for its
 response before sending again; slow responses therefore reduce offered load.
 Each iteration makes exactly one creation request, with no sleep or retry.
+Async response checks validate acceptance, not completed delivery. The runner
+then drains queued work for up to 120 seconds before checking database outcomes;
+a remaining backlog fails invariants and is reported explicitly. Drain monitoring
+uses one organization-scoped pending count every 500 ms. Final provider telemetry
+is retried at most three times after brief timeouts; `telemetryFailures` records
+those failures. Missing final telemetry still fails the run.
 See Grafana's [arrival-rate](https://grafana.com/docs/k6/latest/using-k6/scenarios/executors/constant-arrival-rate/)
 and [constant-VU](https://grafana.com/docs/k6/latest/using-k6/scenarios/executors/constant-vus/)
 documentation. Do not interpret a dropped arrival as an HTTP error: no request
@@ -111,14 +124,14 @@ use `BENCH_RATE=1`, 30 VUs and `BENCH_DURATION=12s`. The default ten-VU cap is
 insufficient to sustain ten requests/second when each request waits two or ten
 seconds; a dropped-arrival threshold failure in that configuration is expected.
 
-| Scenario     | Behavior                                               | Expected outcome                                                      |
-| ------------ | ------------------------------------------------------ | --------------------------------------------------------------------- |
-| `normal`     | 25 ms fake provider response by default                | HTTP 201, `SENT`                                                      |
-| `slow`       | 2000 ms fake response by default                       | HTTP request stays open; eventually `SENT`                            |
-| `failure`    | Fake provider HTTP 503                                 | API HTTP 201 with persisted `FAILED` and `PROVIDER_HTTP_503`          |
-| `mixed`      | Every Nth fake call returns 503                        | Mixture of `SENT` and `FAILED`                                        |
-| `timeout`    | Fake response delayed 15000 ms                         | Real 10000 ms transport timeout; `FAILED`, `PROVIDER_OUTCOME_UNKNOWN` |
-| `duplicates` | Concurrent identical payloads share a bounded key pool | One notification/attempt/provider call per used key; HTTP 200 replays |
+| Scenario     | Behavior                                               | Expected outcome                                                                 |
+| ------------ | ------------------------------------------------------ | -------------------------------------------------------------------------------- |
+| `normal`     | 25 ms fake provider response by default                | HTTP 202/PENDING; eventually SENT (sync: 201/SENT)                               |
+| `slow`       | 2000 ms fake response by default                       | Async accepts immediately and queues; sync waits for provider; eventually `SENT` |
+| `failure`    | Fake provider HTTP 503                                 | HTTP 202/PENDING; eventually FAILED, PROVIDER_HTTP_503                           |
+| `mixed`      | Every Nth fake call returns 503                        | Mixture of `SENT` and `FAILED`                                                   |
+| `timeout`    | Fake response delayed 15000 ms                         | Real 10000 ms timeout; UNKNOWN (sync: FAILED), PROVIDER_OUTCOME_UNKNOWN          |
+| `duplicates` | Concurrent identical payloads share a bounded key pool | One notification/attempt/provider call per used key; HTTP 200 replays            |
 
 All scenarios exercise concurrency when VUs exceed one. Unique requests receive
 run-specific idempotency keys. Duplicate keys are shared across all VUs, with the
@@ -151,20 +164,23 @@ Node/k6 versions, DB resource limits, k6 metrics, final database counts, mock
 provider counters, and per-second backend resource samples. No raw API key or
 database URL is written into that report.
 
-| Measurement                                 | Source/meaning                                                                                             |
-| ------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| Request throughput                          | `k6Summary.metrics.notification_requests.values.rate`                                                      |
-| p50/p95/p99 HTTP latency                    | `notification_http_latency.values.med`, `p(95)`, `p(99)`; milliseconds, all creation responses             |
-| HTTP error rate                             | `notification_http_error_rate.values.rate`; non-200/201 responses including transport failures             |
-| Unique processing throughput                | `outcome.terminalNotificationsPerSecond`; final DB `(SENT + FAILED)` divided by k6's measured run duration |
-| Successful throughput                       | `outcome.sentNotificationsPerSecond`; final DB `SENT` over the same window                                 |
-| Successful/failed/pending/processing totals | `finalDatabase.counts`; organization-scoped authoritative counts                                           |
-| Duplicate activity                          | `idempotent_replays`, unique DB row/attempt counts, mock call counts                                       |
-| Offered load not achieved                   | `dropped_iterations` in rate mode                                                                          |
-| Runtime behavior                            | RSS/heap, CPU microseconds per sample interval, event-loop utilization/delay, provider concurrency         |
+| Measurement                                 | Source/meaning                                                                                                               |
+| ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| Request throughput                          | `k6Summary.metrics.notification_requests.values.rate`                                                                        |
+| p50/p95/p99 HTTP latency                    | `notification_http_latency.values.med`, `p(95)`, `p(99)`; milliseconds, all creation responses                               |
+| HTTP error rate                             | `notification_http_error_rate.values.rate`; non-200/202 responses in async mode (201 for sync), including transport failures |
+| Unique processing throughput                | `outcome.terminalNotificationsPerSecond`; final DB `(SENT + FAILED + UNKNOWN)` divided by the processing window              |
+| Successful throughput                       | `outcome.sentNotificationsPerSecond`; final DB `SENT` over the same processing window                                        |
+| Successful/failed/pending/processing totals | `finalDatabase.counts`; organization-scoped authoritative counts                                                             |
+| Duplicate activity                          | `idempotent_replays`, unique DB row/attempt counts, mock call counts                                                         |
+| Offered load not achieved                   | `dropped_iterations` in rate mode                                                                                            |
+| Runtime behavior                            | RSS/heap, CPU microseconds per sample interval, event-loop utilization/delay, provider concurrency                           |
 
-The throughput window excludes compilation, migrations, and server startup,
-but includes graceful completion of requests after the configured duration.
+The API request window excludes compilation, migrations and startup. For async
+processing throughput, the window starts with k6 launch and includes queue drain;
+`outcome.processingMeasurementSeconds` records it. Sync uses k6 duration including
+HTTP graceful completion. `outcome.queueDelayMs` gives p50/p95/p99 milliseconds
+from creation to worker claim; these are null for the frozen sync baseline.
 The mock's `accepted` count means synthetic acceptance only. In the real system,
 `SENT` means provider acceptance, not confirmed inbox delivery.
 Read latency together with errors and dropped arrivals: fast failures are not
@@ -186,7 +202,7 @@ For a fresh dataset, stop and recreate **only** the benchmark project:
 
 ```powershell
 npm.cmd run bench:db:down
-npm.cmd run bench:db:up
+npm.cmd run bench:async:up
 ```
 
 This intentionally discards benchmark data in tmpfs; reports remain on disk.
@@ -195,7 +211,7 @@ Do not use `db:down` or delete the development volume for benchmarks.
 ## Controlled crash investigation
 
 ```powershell
-npm.cmd run bench:db:up
+npm.cmd run bench:async:up
 npm.cmd run bench:crash
 ```
 
@@ -206,10 +222,13 @@ exits with code 86 before the service saves the outcome. The runner captures
 the exit, counts database states, starts a fresh benchmark process, and replays
 the same payload/key. Expected evidence:
 
-1. The client loses its HTTP connection.
+1. Async acceptance returns HTTP 202 before delivery (sync loses its connection).
 2. One notification and its delivery attempt remain `PROCESSING`.
-3. After restart, the replay returns HTTP 200 with that same unfinished row.
-4. The restarted provider receives zero calls; there is no automatic recovery.
+3. The harness ages only this run's claim past the cutoff, then restarts. The
+   startup detector records UNKNOWN; replay returns HTTP 200 with that row.
+   The report marks `staleClaimAgedForTest: true`; this is not a lease-duration measurement.
+4. The restarted provider receives zero calls: stale detection does not resend.
+   In sync baseline mode there is no detector and the row remains PROCESSING.
 
 This is a deliberate hard-exit experiment at a known boundary, **not evidence
 that the existing backend spontaneously crashes**. It demonstrates the current
@@ -248,19 +267,17 @@ cannot establish a stable p99 or maximum sustainable capacity. There is no
 frontend rendering benchmark, production deployment, automatic retry, sustained
 soak test, DB query profiler, or distributed load generator here.
 
-Expected hypotheses to investigate, **not measured conclusions**: synchronous
-HTTP latency should increase with provider delay; authentication and several
-DB operations per creation may constrain throughput; the existing pool allows
-10 connections. Provider waiting occurs outside the database transaction, so
-slow delivery does not itself hold a connection for its entire duration.
+Async benchmark workers/publisher are hosted inside the benchmark server process,
+with separate worker DB pools (ten connections each) and two instances consuming
+one six-partition group at concurrency three each. Production entrypoints remain
+separate processes. Sampling includes all cohosted benchmark work. The fixed
+sync baseline uses the same current database schema/provider delay but one pool
+and no outbox writes. These topology differences are disclosed, not a controlled
+production capacity comparison. The default broker tag and source dirty state
+are recorded; retain the same image for repeat runs.
 
-Consider asynchronous delivery when repeated measurements show unacceptable
-HTTP latency or missed arrival rates, or when durable recovery/retries become
-requirements. A future design can retain the modular monolith, commit an outbox
-record with the notification, return an accepted response, and process durable
-jobs separately. It would need bounded concurrency, backoff, idempotency at the
-provider boundary, recovery for unfinished jobs, and reconciliation of unknown
-outcomes. Queueing alone does not guarantee exactly-once email delivery.
-These are recommendations; this suite implements none of those changes.
-
-See [measured findings](findings.md) for executed experiments and their limits.
+See [historical synchronous findings](findings.md), the
+[actual async comparison](async-comparison.md), and
+[asynchronous operations/recovery](../async-operations.md). Queueing improves
+acceptance latency but does not remove provider latency or guarantee exactly-once
+external delivery. No automatic email retries or DLQs are implemented.

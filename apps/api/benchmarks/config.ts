@@ -15,6 +15,9 @@ export const scenarios = [
 export type BenchmarkScenario = (typeof scenarios)[number];
 
 export function readBenchmarkConfig(env: NodeJS.ProcessEnv = process.env) {
+  const architecture = env.BENCH_ARCHITECTURE ?? 'async';
+  if (architecture !== 'sync' && architecture !== 'async')
+    throw new Error('BENCH_ARCHITECTURE must be sync or async');
   const scenario = env.BENCH_SCENARIO ?? 'normal';
   if (!scenarios.includes(scenario as BenchmarkScenario))
     throw new Error(`BENCH_SCENARIO must be one of ${scenarios.join(', ')}`);
@@ -50,6 +53,7 @@ export function readBenchmarkConfig(env: NodeJS.ProcessEnv = process.env) {
   const maxVus = integer('BENCH_MAX_VUS', vus, 1, 200);
   if (maxVus < vus) throw new Error('BENCH_MAX_VUS must be >= BENCH_VUS');
   return {
+    architecture,
     scenario: scenario as BenchmarkScenario,
     executor,
     vus,

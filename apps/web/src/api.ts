@@ -4,7 +4,7 @@ export type Organization = {
   createdAt: string;
   updatedAt: string;
 };
-export type Status = 'PENDING' | 'PROCESSING' | 'SENT' | 'FAILED';
+export type Status = 'PENDING' | 'PROCESSING' | 'SENT' | 'FAILED' | 'UNKNOWN';
 export type Attempt = {
   id: string;
   attemptNumber: number;
@@ -35,6 +35,7 @@ export type Stats = {
   failed: number;
   pending: number;
   processing: number;
+  unknown: number;
 };
 export type Template = {
   id: string;

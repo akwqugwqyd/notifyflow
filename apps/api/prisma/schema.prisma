@@ -21,6 +21,7 @@ enum NotificationStatus {
   PROCESSING
   SENT
   FAILED
+  UNKNOWN
 }
 
 model Notification {
@@ -39,8 +40,13 @@ model Notification {
   templateId String? @db.Uuid
   template EmailTemplate? @relation(fields: [templateId, organizationId], references: [id, organizationId], onDelete: Restrict)
   attempts DeliveryAttempt[]
+  processingStartedAt DateTime? @db.Timestamptz(3)
+  processingToken String? @db.Uuid
+  outboxEvent OutboxEvent?
 
   @@unique([organizationId, idempotencyKey])
+  @@unique([id, organizationId])
+  @@index([status, processingStartedAt])
   @@index([organizationId, createdAt(sort: Desc), id(sort: Desc)])
   @@index([organizationId, status, createdAt(sort: Desc), id(sort: Desc)])
   @@index([createdAt(sort: Desc), id(sort: Desc)])
@@ -87,6 +93,7 @@ enum AttemptStatus {
   PROCESSING
   SENT
   FAILED
+  UNKNOWN
 }
 
 model DeliveryAttempt {
@@ -112,4 +119,27 @@ model AdminSession {
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   expiresAt DateTime @db.Timestamptz(3)
   @@index([expiresAt])
+}
+
+enum OutboxStatus {
+  PENDING
+  PUBLISHED
+}
+
+model OutboxEvent {
+  id String @id @db.Uuid
+  eventType String @db.VarChar(80)
+  notificationId String @unique @db.Uuid
+  organizationId String @db.Uuid
+  notification Notification @relation(fields: [notificationId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  payload Json
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  status OutboxStatus @default(PENDING)
+  publishedAt DateTime? @db.Timestamptz(3)
+  lockToken String? @db.Uuid
+  lockedUntil DateTime? @db.Timestamptz(3)
+  publicationAttempts Int @default(0)
+  lastError String? @db.VarChar(80)
+  @@index([status, createdAt])
+  @@unique([notificationId, organizationId])
 }

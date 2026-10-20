@@ -9,7 +9,10 @@ import {
   idempotencyKeySchema,
 } from '../validation/notification.js';
 
-export function createNotificationController(service: NotificationService) {
+export function createNotificationController(
+  service: NotificationService,
+  creationStatus: 201 | 202 = 202,
+) {
   const create: RequestHandler = async (req, res) => {
     const contentType = req
       .get('Content-Type')
@@ -27,7 +30,7 @@ export function createNotificationController(service: NotificationService) {
     );
     res
       .location(`/api/v1/notifications/${notification.id}`)
-      .status(created ? 201 : 200)
+      .status(created ? creationStatus : 200)
       .json({ data: notification });
   };
   const getById: RequestHandler = async (req, res) => {
