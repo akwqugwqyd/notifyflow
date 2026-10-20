@@ -23,6 +23,8 @@ import {
   benchmarkOrigin,
   readBenchmarkConfig,
 } from './config.js';
+import { readMessagingConfig } from '../src/messaging/config.js';
+import { ensureDeliveryTopic } from '../src/messaging/kafka.js';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 const require = createRequire(import.meta.url);
@@ -125,8 +127,10 @@ async function startServer(scenario = config.scenario) {
         ...cleanEnv,
         BENCH_DELAY_MS: String(config.delayMs),
         BENCH_FAIL_EVERY: String(config.failEvery),
+        BENCH_ARCHITECTURE: config.architecture,
         BENCH_SCENARIO: scenario,
         BENCH_RUN_ID: runId,
+        BENCH_ORGANIZATION_ID: organizationId!,
         BENCH_OUTPUT_DIR: scratch,
       },
       stdio: ['ignore', log, log, 'ipc'],
@@ -137,8 +141,8 @@ async function startServer(scenario = config.scenario) {
   server = child;
   await new Promise<void>((ready, reject) => {
     const timer = setTimeout(
-      () => reject(new Error('Benchmark server did not start in 30 seconds')),
-      30_000,
+      () => reject(new Error('Benchmark server did not start in 120 seconds')),
+      120_000,
     );
     const cleanup = () => {
       clearTimeout(timer);
@@ -207,7 +211,7 @@ async function snapshot() {
         _count: { _all: true },
       }),
     ]);
-  const counts = { SENT: 0, FAILED: 0, PENDING: 0, PROCESSING: 0 };
+  const counts = { SENT: 0, FAILED: 0, UNKNOWN: 0, PENDING: 0, PROCESSING: 0 };
   for (const row of statuses) counts[row.status] = row._count._all;
   return {
     counts,
@@ -293,6 +297,38 @@ try {
     ],
     join(root, 'apps/api'),
   );
+  if (config.architecture === 'async') {
+    const kafkaId = run('docker', [
+      'compose',
+      '-f',
+      'infra/compose.benchmark.yml',
+      '--profile',
+      'async',
+      'ps',
+      '-q',
+      'kafka',
+    ]);
+    if (!kafkaId)
+      throw new Error(
+        'Isolated benchmark Kafka is not running; use npm run bench:async:up',
+      );
+    const broker = JSON.parse(run('docker', ['inspect', kafkaId]))[0];
+    if (
+      broker.Config.Labels['com.docker.compose.project'] !==
+        'notifyflow-benchmark' ||
+      !broker.NetworkSettings.Ports['9092/tcp']?.some(
+        (p: { HostIp: string; HostPort: string }) =>
+          p.HostIp === '127.0.0.1' && p.HostPort === '19592',
+      )
+    )
+      throw new Error('Benchmark Kafka identity mismatch');
+    await ensureDeliveryTopic(
+      readMessagingConfig({
+        KAFKA_BROKERS: '127.0.0.1:19592',
+        KAFKA_TOPIC: 'notifyflow.benchmark.' + runId,
+      }),
+    );
+  }
   const management = createManagementRepository(() => database);
   const organization = await management.createOrganization(
     `Benchmark ${runId}`,
@@ -326,10 +362,14 @@ try {
     } catch {
       requestOutcome = 'Connection closed without a complete HTTP response';
     }
-    const timer = setTimeout(() => child.kill(), 5_000);
+    const timer = setTimeout(() => child.kill(), 30_000);
     const exit = await death;
     clearTimeout(timer);
     const beforeRestart = await snapshot();
+    if (config.architecture === 'async')
+      await database.$executeRaw`UPDATE "Notification"
+        SET "processingStartedAt" = clock_timestamp() - INTERVAL '61 seconds'
+        WHERE "organizationId" = ${organizationId}::uuid AND "status" = 'PROCESSING'`;
     await startServer('normal');
     const replay = await fetch(`${benchmarkOrigin}/api/v1/notifications`, {
       method: 'POST',
@@ -340,6 +380,7 @@ try {
     const replayBody = await replay.json();
     const stats = await providerStats();
     crash = {
+      staleClaimAgedForTest: config.architecture === 'async',
       exit,
       requestOutcome,
       beforeRestart,
@@ -351,7 +392,8 @@ try {
       exit.code !== 86 ||
       beforeRestart?.counts.PROCESSING !== 1 ||
       replay.status !== 200 ||
-      replayBody.data?.status !== 'PROCESSING' ||
+      replayBody.data?.status !==
+        (config.architecture === 'async' ? 'UNKNOWN' : 'PROCESSING') ||
       stats.calls !== 0
     )
       throw new Error('Controlled crash/replay invariants failed');
@@ -393,12 +435,32 @@ try {
       k6Summary = JSON.parse(readFileSync(summaryPath, 'utf8'));
     outcome = { k6Exit: exit, loadWallSeconds: wallSeconds };
     // Wait for timed-out client requests to finish persistence before counting.
-    const drainUntil = Date.now() + 30_000;
-    let stats = await providerStats();
-    while (stats.active > 0 && Date.now() < drainUntil) {
-      await delay(100);
-      stats = await providerStats();
+    const drainUntil =
+      Date.now() + (config.architecture === 'async' ? 120_000 : 30_000);
+    // Poll one scoped count, rather than five aggregate queries and an HTTP
+    // telemetry request every 100 ms. A brief telemetry timeout must not abort
+    // an otherwise successful delivery drain.
+    while (!cancelled) {
+      const pending = await database.notification.count({
+        where: { organizationId, status: { in: ['PENDING', 'PROCESSING'] } },
+      });
+      if (pending === 0 || Date.now() >= drainUntil) break;
+      await delay(500);
     }
+    let telemetryFailures = 0;
+    const finalStats = async () => {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          return await providerStats();
+        } catch (error) {
+          telemetryFailures++;
+          if (attempt === 2) throw error;
+          await delay(500);
+        }
+      }
+      throw new Error('Final provider telemetry unavailable');
+    };
+    const stats = await finalStats();
     const data = await snapshot();
     const state = k6Summary?.state as
       { testRunDurationMs?: number } | undefined;
@@ -407,6 +469,17 @@ try {
     const seconds = state?.testRunDurationMs
       ? state.testRunDurationMs / 1_000
       : null;
+    const processingSeconds =
+      config.architecture === 'async'
+        ? (performance.now() - start) / 1000
+        : seconds;
+    const [queueDelay] = await database.$queryRaw<
+      Array<{ p50: number | null; p95: number | null; p99: number | null }>
+    >`
+      SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM ("processingStartedAt"-"createdAt"))*1000) AS p50,
+      percentile_cont(0.95) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM ("processingStartedAt"-"createdAt"))*1000) AS p95,
+      percentile_cont(0.99) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM ("processingStartedAt"-"createdAt"))*1000) AS p99
+      FROM "Notification" WHERE "organizationId"=${organizationId}::uuid AND "processingStartedAt" IS NOT NULL`;
     const invariantsPassed =
       !!data &&
       data.total > 0 &&
@@ -423,15 +496,19 @@ try {
       k6Exit: exit,
       loadWallSeconds: wallSeconds,
       measurementSeconds: seconds,
+      processingMeasurementSeconds: processingSeconds,
+      telemetryFailures,
+      queueDelayMs: queueDelay,
       database: data,
       provider: stats,
       invariantsPassed,
       terminalNotificationsPerSecond:
-        seconds && data
-          ? (data.counts.SENT + data.counts.FAILED) / seconds
+        processingSeconds && data
+          ? (data.counts.SENT + data.counts.FAILED + data.counts.UNKNOWN) /
+            processingSeconds
           : null,
       sentNotificationsPerSecond:
-        seconds && data ? data.counts.SENT / seconds : null,
+        processingSeconds && data ? data.counts.SENT / processingSeconds : null,
     };
     if (exit.code !== 0 || !k6Summary || !invariantsPassed)
       throw new Error(
@@ -479,11 +556,12 @@ try {
       windowsHide: true,
     }).stdout?.trim();
     const report = {
-      kind: !organizationId
-        ? 'benchmark-preflight-failure'
-        : config.scenario === 'crash'
-          ? 'controlled-failure-experiment'
-          : 'measured-local-benchmark',
+      kind:
+        !organizationId || (config.scenario !== 'crash' && !k6Summary)
+          ? 'benchmark-preflight-failure'
+          : config.scenario === 'crash'
+            ? 'controlled-failure-experiment'
+            : 'measured-local-benchmark',
       runId,
       startedAt,
       finishedAt: new Date().toISOString(),
@@ -497,6 +575,9 @@ try {
         logicalCpus: cpus().length,
         hostMemoryBytes: totalmem(),
         databasePoolMax: 10,
+        workerInstances: config.architecture === 'async' ? 2 : 0,
+        workerConcurrencyPerInstance: config.architecture === 'async' ? 3 : 0,
+        kafkaPartitions: config.architecture === 'async' ? 6 : 0,
         databaseImageId,
         postgresVersion,
         databaseCpuLimit: 2,

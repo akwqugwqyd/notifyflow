@@ -1,7 +1,7 @@
 # NotifyFlow architecture
 
 NotifyFlow is a local modular monolith: one Express API, one React dashboard,
-one PostgreSQL database, and a synchronous connection to Resend.
+one PostgreSQL database, a Kafka broker, and publisher/worker processes from the same codebase. Only workers call Resend.
 
 ```mermaid
 flowchart LR
@@ -13,8 +13,12 @@ flowchart LR
   API --> Services[Organization, notification, template services]
   Services --> Prisma[Prisma PostgreSQL adapter]
   Prisma --> DB[(PostgreSQL 17)]
-  Services --> Provider[Resend HTTPS API]
-  Provider --> Services
+  Services --> Outbox[(Notification + outbox transaction)]
+  Outbox --> Publisher[Outbox publisher]
+  Publisher --> Kafka[Kafka: 6 partitions]
+  Kafka --> Worker[Bounded delivery workers]
+  Worker --> DB
+  Worker --> Provider[Resend HTTPS API]
 ```
 
 ## Request lifecycle
@@ -29,10 +33,17 @@ flowchart LR
    derive it only from the key; a supplied organization header cannot override it.
 5. Controllers validate inputs with Zod. Services enforce use cases. Repositories
    scope every tenant read/write and use Prisma transactions/constraints.
-6. A new notification is committed PENDING. A short transaction claims PROCESSING
-   and creates attempt 1. The synchronous provider request runs outside transactions.
-7. Another short transaction records the attempt outcome and terminal notification
-   status. The response includes the current record and its delivery attempts.
+6. A short transaction commits the PENDING notification and a versioned outbox
+   event together. The API returns HTTP 202/PENDING and never contacts Resend.
+7. A publisher leases an unpublished event with SKIP LOCKED, publishes to Kafka
+   with acknowledgements from all available replicas, then marks it PUBLISHED.
+   Failed or interrupted publication is retried; duplicate publication is possible.
+8. A worker validates the event against the persisted outbox, atomically claims
+   PENDING to PROCESSING and creates attempt 1. Provider I/O is outside transactions.
+9. A token-fenced transaction saves the attempt and terminal notification state;
+   only then is Kafka's next offset committed. Busy duplicate events are not sent.
+10. Startup/periodic scans mark expired PROCESSING claims UNKNOWN without resend.
+    GET/status polling exposes the eventual persisted state to the dashboard.
 
 app.ts composes the app and accepts explicit test dependencies without opening a
 port. server.ts owns listening, startup checks and shutdown. Routes/controllers,
@@ -72,6 +83,7 @@ erDiagram
   Organization ||--o{ EmailTemplate : owns
   EmailTemplate o|--o{ Notification : snapshots
   Notification ||--o{ DeliveryAttempt : records
+  Notification ||--o| OutboxEvent : queues
   AdminSession {
     string tokenHash PK
     string csrfToken
@@ -90,7 +102,7 @@ history has organization/time and organization/status/time indexes.
 ## Idempotency and delivery
 
 A unique (organizationId, idempotencyKey) index arbitrates concurrent inserts.
-Only the insert winner may send; losing requests retrieve the winner and compare
+Only the insert winner creates an outbox event; losing requests retrieve the winner and compare
 a SHA-256 fingerprint of the validated request in a fixed field order. Identical
 retries return the existing resource; different payloads return 409. Template
 content is snapshotted at creation and replay checks the original request rather
@@ -107,26 +119,73 @@ stateDiagram-v2
   [*] --> PENDING: insert committed
   PENDING --> PROCESSING: claim + attempt committed
   PROCESSING --> SENT: provider accepted
-  PROCESSING --> FAILED: rejection / timeout / configuration failure
+  PROCESSING --> FAILED: explicit rejection / configuration failure
+  PROCESSING --> UNKNOWN: timeout / ambiguous response / stale claim
 ```
 
-HTTP 201 means a new notification resource was created. Its status determines
-delivery outcome. SENT means accepted by Resend, not delivered to an inbox.
-Provider rejection and uncertainty are visible in attempt metadata. A crash,
-forced shutdown or DB outage after sending can leave PROCESSING; no recovery
-worker or unsafe resend endpoint is provided.
+HTTP 202 means the notification and delivery intent are committed, not sent.
+SENT means provider acceptance, not confirmed inbox delivery. Identical API
+replays return HTTP 200 with current state; no replay requeues or resends.
+UNKNOWN is terminal for automatic processing and requires manual reconciliation.
 
-## Why a modular monolith?
+## Publisher leases, consumer groups and recovery
 
-One process keeps transactions, debugging, tests and deployment boundaries
-understandable while domain requirements are evolving. Ordinary modules provide
-separation without network service overhead. The email-provider interface is a
-small seam needed for external I/O and deterministic tests, not a plugin framework.
+Outbox events have a unique UUID, event type, notification/organization reference,
+JSON versioned payload, creation/publication times, publication status, lease
+ownership/expiry and publication-attempt count. A composite foreign key enforces
+that the event references the correct organization. The unique notification
+reference permits one delivery event per newly accepted notification. Status/time
+indexes support polling. No email content or credential is published to Kafka.
+Creation/outbox timestamps and worker claim times use the PostgreSQL clock so
+queue-delay measurements do not mix Windows and Docker VM clocks. Wall-clock
+corrections can still affect ages; synchronize clocks and use a conservative
+stale cutoff.
 
-Synchronous sending occupies HTTP capacity and shares process failure/scaling.
-Revisit when measured latency, throughput or recovery requirements justify a
-transactional outbox, worker claims, reconciliation and bounded retry policies.
-Kafka/Redis/workers are not part of this MVP.
+Leases coordinate multiple publishers without holding SQL transactions during
+Kafka network calls. An expired lease can be reclaimed. Acknowledged publication
+may be duplicated across a crash before the database marker update; this is safe
+because workers rely on PostgreSQL state, not message uniqueness. Idempotent Kafka
+producer settings reduce transport duplicates within a producer session, not
+across outbox publication/restarts, and do not make external email exactly-once.
+
+The default topic is notifyflow.notification-delivery.v1, with six partitions,
+one local replica and seven-day retention. The key is notification UUID. Members
+of notifyflow-delivery-v1 divide partitions; messages within a partition are
+processed serially, while WORKER_CONCURRENCY bounds simultaneous partitions per
+process. Different notifications in one organization need not be ordered.
+
+Worker claims use an atomic conditional state update and a unique attempt-number
+constraint. The claim token fences completion updates. Already terminal events
+are acknowledged without another provider call. A busy event waits for completion
+or stale detection. Database errors leave offsets uncommitted; replay never calls
+the provider again for a PROCESSING row. Invalid events also remain unacknowledged
+and block the partition pending investigation; there is no DLQ in this phase.
+
+A startup/5-second scan locks at most 100 expired claims using SKIP LOCKED, then
+atomically marks notification/unfinished attempt UNKNOWN. It never returns jobs
+to PENDING. Crashes before versus after provider acceptance cannot always be
+distinguished; the design prioritizes avoiding unsafe duplicate emails over
+fully automatic recovery. A late result cannot overwrite a fenced UNKNOWN state.
+Claims have no automatic lease renewal; tune the conservative cutoff accordingly.
+
+## Why this remains a modular monolith
+
+One codebase, shared domain modules and one database preserve understandable
+transactions and ownership boundaries. Separately runnable API/publisher/worker
+entrypoints let HTTP acceptance and delivery have independent process lifetimes.
+They are not independently owned/deployed microservices. No Redis, Kubernetes,
+workflow engine or service decomposition is introduced.
+
+The API remains available during Kafka/provider outages while PostgreSQL is
+healthy; eventual delivery requires publisher and worker processes to run.
+The outbox adds writes, polling and retention overhead; Kafka adds partitions,
+offsets and operational cost. Single-node local Kafka is not high availability.
+Future work includes production security/replication, retention/lag monitoring,
+reconciliation tooling, explicit retry policy and DLQs when justified.
+
+See [ADR 004](decisions/004-kafka-async-delivery.md) for alternatives and delivery
+guarantees, [operations](async-operations.md) for startup/recovery, and the
+[actual comparison](benchmarks/async-comparison.md) for measurements/limitations.
 
 ## Validation and external references
 

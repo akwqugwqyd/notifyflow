@@ -16,6 +16,9 @@ import { createDatabase } from '../../src/database.js';
 import { hashPassword, hashToken } from '../../src/security.js';
 import type { AdminConfig } from '../../src/config.js';
 import type { DeliveryResult } from '../../src/services/email-provider.js';
+import { createDeliveryRepository } from '../../src/repositories/delivery-repository.js';
+import { createDeliveryService } from '../../src/services/delivery-service.js';
+import { deliveryEventSchema } from '../../src/messaging/event.js';
 
 const url = readTestDatabaseUrl();
 const database = createDatabase(url);
@@ -26,7 +29,6 @@ const send = vi.fn<() => Promise<DeliveryResult>>();
 const app = createApp({
   getClient: () => database,
   getAdminConfig: () => config,
-  provider: { send },
 });
 let cookie: string;
 let csrfToken: string;
@@ -41,6 +43,15 @@ const payload = {
   channel: 'EMAIL',
 };
 const endpoint = '/api/v1/notifications';
+const delivery = createDeliveryService(createDeliveryRepository(database), {
+  send,
+});
+async function deliverQueued() {
+  for (const event of await database.outboxEvent.findMany({
+    where: { organizationId: { in: orgIds } },
+  }))
+    await delivery.process(deliveryEventSchema.parse(event.payload));
+}
 function admin(
   method: 'get' | 'post' | 'delete',
   path: string,
@@ -124,12 +135,14 @@ describe('authenticated MVP against isolated PostgreSQL', () => {
       .set('Authorization', 'Bearer ' + key.rawKey)
       .set('Idempotency-Key', 'external-send')
       .send(payload)
-      .expect(201);
+      .expect(202);
     expect(result.body.data).toMatchObject({
       organizationId: org,
-      status: 'SENT',
+      status: 'PENDING',
     });
-    expect(result.body.data.attempts).toHaveLength(1);
+    expect(result.body.data.attempts).toHaveLength(0);
+    await deliverQueued();
+    expect(send).toHaveBeenCalledOnce();
     expect(JSON.stringify(vi.mocked(console.info).mock.calls)).not.toContain(
       key.rawKey,
     );
@@ -255,36 +268,39 @@ describe('authenticated MVP against isolated PostgreSQL', () => {
       .send({ password })
       .expect(429);
   });
-  it('commits notification and successful attempt before responding; independent client can read it', async () => {
-    const result = await admin('post', endpoint).send(payload).expect(201);
-    expect(result.body.data.status).toBe('SENT');
-    expect(result.body.data.attempts).toHaveLength(1);
-    expect(result.body.data.attempts[0]).toMatchObject({
-      attemptNumber: 1,
-      status: 'SENT',
-      provider: 'resend',
-    });
-    expect(send).toHaveBeenCalledOnce();
+  it('commits notification and outbox before HTTP 202; independent clients see it', async () => {
+    const result = await admin('post', endpoint).send(payload).expect(202);
+    expect(result.body.data.status).toBe('PENDING');
+    expect(result.body.data.attempts).toHaveLength(0);
+    expect(send).not.toHaveBeenCalled();
     const independent = createDatabase(url);
     try {
+      expect(
+        await independent.outboxEvent.count({
+          where: { notificationId: result.body.data.id, organizationId: org },
+        }),
+      ).toBe(1);
       expect(
         (
           await independent.notification.findUniqueOrThrow({
             where: { id: result.body.data.id },
           })
-        ).organizationId,
-      ).toBe(org);
+        ).status,
+      ).toBe('PENDING');
     } finally {
       await independent.$disconnect();
     }
+    await deliverQueued();
     const retrieved = await admin(
       'get',
       endpoint + '/' + result.body.data.id,
     ).expect(200);
-    expect(retrieved.body).toEqual(result.body);
+    expect(retrieved.body.data.status).toBe('SENT');
+    expect(retrieved.body.data.attempts).toHaveLength(1);
+    expect(send).toHaveBeenCalledOnce();
   });
   it('isolates data even when an API key supplies a forged organization header', async () => {
-    const result = await admin('post', endpoint).send(payload).expect(201);
+    const result = await admin('post', endpoint).send(payload).expect(202);
     const otherKey = await newKey(otherOrg);
     await request(app)
       .get(endpoint + '/' + result.body.data.id)
@@ -304,7 +320,8 @@ describe('authenticated MVP against isolated PostgreSQL', () => {
     for (let i = 0; i < 3; i++)
       await admin('post', endpoint)
         .send({ ...payload, subject: 'Item ' + i })
-        .expect(201);
+        .expect(202);
+    await deliverQueued();
     const first = await admin(
       'get',
       endpoint + '?page=1&limit=2&status=SENT&channel=EMAIL',
@@ -330,6 +347,7 @@ describe('authenticated MVP against isolated PostgreSQL', () => {
       failed: 0,
       pending: 0,
       processing: 0,
+      unknown: 0,
     });
     const empty = await admin('get', endpoint + '?page=1000000').expect(200);
     expect(empty.body.data).toEqual([]);
@@ -346,12 +364,14 @@ describe('authenticated MVP against isolated PostgreSQL', () => {
           .send(payload),
       ),
     );
-    expect(results.filter((result) => result.status === 201)).toHaveLength(1);
+    expect(results.filter((result) => result.status === 202)).toHaveLength(1);
     expect(results.filter((result) => result.status === 200)).toHaveLength(9);
     expect(new Set(results.map((result) => result.body.data.id)).size).toBe(1);
     expect(
       await database.notification.count({ where: { organizationId: org } }),
     ).toBe(1);
+    expect(send).not.toHaveBeenCalled();
+    await Promise.all([deliverQueued(), deliverQueued()]);
     expect(send).toHaveBeenCalledOnce();
     const final = await admin('post', endpoint)
       .set('Idempotency-Key', 'concurrent')
@@ -366,14 +386,15 @@ describe('authenticated MVP against isolated PostgreSQL', () => {
         .set('Idempotency-Key', 'conflict')
         .send({ ...payload, message: 'different' }),
     ]);
-    expect(results.map((result) => result.status).sort()).toEqual([201, 409]);
+    expect(results.map((result) => result.status).sort()).toEqual([202, 409]);
     await admin('post', endpoint, otherOrg)
       .set('Idempotency-Key', 'conflict')
       .send(payload)
-      .expect(201);
+      .expect(202);
+    await deliverQueued();
     expect(send).toHaveBeenCalledTimes(2);
   });
-  it('records provider rejection and never retries failed or ambiguous requests', async () => {
+  it('records rejected and unknown outcomes without resending on replay', async () => {
     send.mockResolvedValue({
       ok: false,
       errorCode: 'PROVIDER_HTTP_422',
@@ -383,21 +404,31 @@ describe('authenticated MVP against isolated PostgreSQL', () => {
     const result = await admin('post', endpoint)
       .set('Idempotency-Key', 'failure')
       .send(payload)
-      .expect(201);
-    expect(result.body.data.status).toBe('FAILED');
-    expect(result.body.data.attempts[0]).toMatchObject({
+      .expect(202);
+    expect(result.body.data.status).toBe('PENDING');
+    await deliverQueued();
+    const failed = await admin(
+      'get',
+      endpoint + '/' + result.body.data.id,
+    ).expect(200);
+    expect(failed.body.data.status).toBe('FAILED');
+    expect(failed.body.data.attempts[0]).toMatchObject({
       status: 'FAILED',
       errorCode: 'PROVIDER_HTTP_422',
     });
-    expect(result.body.data.attempts[0].finishedAt).toBeTruthy();
     await admin('post', endpoint)
       .set('Idempotency-Key', 'failure')
       .send(payload)
       .expect(200);
     expect(send).toHaveBeenCalledOnce();
     send.mockRejectedValue(new Error('private provider details'));
-    const ambiguous = await admin('post', endpoint).send(payload).expect(201);
-    expect(ambiguous.body.data.status).toBe('FAILED');
+    const accepted = await admin('post', endpoint).send(payload).expect(202);
+    await deliverQueued();
+    const ambiguous = await admin(
+      'get',
+      endpoint + '/' + accepted.body.data.id,
+    ).expect(200);
+    expect(ambiguous.body.data.status).toBe('UNKNOWN');
     expect(ambiguous.body.data.attempts[0].errorCode).toBe(
       'PROVIDER_OUTCOME_UNKNOWN',
     );
@@ -419,7 +450,7 @@ describe('authenticated MVP against isolated PostgreSQL', () => {
       channel: 'EMAIL',
       templateId,
     };
-    const result = await admin('post', endpoint).send(input).expect(201);
+    const result = await admin('post', endpoint).send(input).expect(202);
     expect(result.body.data).toMatchObject({
       subject: 'Template subject',
       message: 'Reusable content',

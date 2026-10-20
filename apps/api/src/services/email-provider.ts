@@ -23,7 +23,7 @@ export function createResendProvider(
           ok: false,
           errorCode: 'PROVIDER_NOT_CONFIGURED',
           errorMessage:
-            'Configure RESEND_API_KEY and EMAIL_FROM on the backend before sending.',
+            'Configure RESEND_API_KEY and EMAIL_FROM in the worker environment before delivery.',
         };
       try {
         const response = await fetcher('https://api.resend.com/emails', {

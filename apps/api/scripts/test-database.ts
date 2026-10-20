@@ -19,6 +19,15 @@ try {
   };
   const prismaCli = require.resolve('prisma/build/index.js');
   const browser = process.argv.includes('--browser');
+  const kafka = process.argv.includes('--kafka');
+  if (kafka) {
+    const brokers = process.env.TEST_KAFKA_BROKERS ?? '127.0.0.1:19092';
+    if (brokers !== '127.0.0.1:19092')
+      throw new Error(
+        'Kafka tests require the isolated loopback broker on port 19092',
+      );
+    process.env.TEST_KAFKA_BROKERS = brokers;
+  }
   for (const [entry, args] of [
     [prismaCli, ['migrate', 'deploy']],
     [
@@ -27,7 +36,11 @@ try {
         : join(dirname(require.resolve('vitest/package.json')), 'vitest.mjs'),
       browser
         ? ['test', '--config', '../../playwright.config.ts']
-        : ['run', '--config', 'vitest.integration.config.ts'],
+        : [
+            'run',
+            '--config',
+            kafka ? 'vitest.kafka.config.ts' : 'vitest.integration.config.ts',
+          ],
     ],
   ] as const) {
     const result = spawnSync(process.execPath, [entry, ...args], {

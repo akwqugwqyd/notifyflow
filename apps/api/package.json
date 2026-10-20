@@ -12,6 +12,12 @@
     "prebuild": "npm run db:generate",
     "build": "tsc -p tsconfig.build.json",
     "start": "node --env-file-if-exists=.env dist/server.js",
+    "dev:publisher": "tsx --env-file-if-exists=.env src/publisher.ts",
+    "dev:worker": "tsx --env-file-if-exists=.env src/worker.ts",
+    "start:publisher": "node --env-file-if-exists=.env dist/publisher.js",
+    "start:worker": "node --env-file-if-exists=.env dist/worker.js",
+    "kafka:topics": "tsx --env-file-if-exists=.env scripts/setup-kafka.ts",
+    "test:kafka": "npm run db:generate && tsx --env-file-if-exists=.env.test scripts/test-database.ts --kafka",
     "pretypecheck": "npm run db:generate",
     "typecheck": "tsc --noEmit",
     "predev": "npm run db:generate",
@@ -29,13 +35,14 @@
     "bench:crash": "npm run bench:build && tsx benchmarks/run.ts --crash"
   },
   "dependencies": {
-    "express": "^5.1.0",
-    "@prisma/client": "7.10.1",
     "@prisma/adapter-pg": "7.10.1",
+    "@prisma/client": "7.10.1",
+    "express": "^5.1.0",
+    "kafkajs": "2.2.4",
     "zod": "^4.0.0"
   },
   "devDependencies": {
-    "prisma": "7.10.1",
-    "@types/pg": "^8.0.0"
+    "@types/pg": "^8.0.0",
+    "prisma": "7.10.1"
   }
 }

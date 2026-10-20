@@ -1,7 +1,8 @@
 import { getDatabase } from '../database.js';
 import { Prisma, type PrismaClient } from '../generated/prisma/client.js';
 import type { ListNotificationsQuery } from '../validation/notification.js';
-import type { DeliveryResult } from '../services/email-provider.js';
+import { randomUUID } from 'node:crypto';
+import { deliveryEventType } from '../messaging/event.js';
 
 export type StoredNotificationInput = {
   organizationId: string;
@@ -19,10 +20,34 @@ export function createNotificationRepository(
   return {
     async create(input: StoredNotificationInput) {
       try {
-        return {
-          notification: await getClient().notification.create({ data: input }),
-          created: true,
-        };
+        const notification = await getClient().$transaction(async (client) => {
+          // Use the database clock for creation and worker claim timestamps.
+          // Prisma's client clock can differ from a Docker VM's clock after sleep.
+          const [clock] = await client.$queryRaw<Array<{ now: Date }>>`
+            SELECT clock_timestamp() AS now`;
+          const row = await client.notification.create({
+            data: { ...input, createdAt: clock!.now, updatedAt: clock!.now },
+            omit: { processingToken: true },
+          });
+          const eventId = randomUUID();
+          await client.outboxEvent.create({
+            data: {
+              id: eventId,
+              eventType: deliveryEventType,
+              notificationId: row.id,
+              organizationId: row.organizationId,
+              createdAt: clock!.now,
+              payload: {
+                version: 1,
+                eventId,
+                notificationId: row.id,
+                organizationId: row.organizationId,
+              },
+            },
+          });
+          return row;
+        });
+        return { notification, created: true };
       } catch (error) {
         if (
           !(error instanceof Prisma.PrismaClientKnownRequestError) ||
@@ -44,6 +69,7 @@ export function createNotificationRepository(
     },
     findByKey(organizationId: string, idempotencyKey: string) {
       return getClient().notification.findUnique({
+        omit: { processingToken: true },
         where: {
           organizationId_idempotencyKey: { organizationId, idempotencyKey },
         },
@@ -57,6 +83,7 @@ export function createNotificationRepository(
     findById(id: string, organizationId: string) {
       return getClient().notification.findFirst({
         where: { id, organizationId },
+        omit: { processingToken: true },
         include: { attempts: { orderBy: { attemptNumber: 'asc' } } },
       });
     },
@@ -74,6 +101,7 @@ export function createNotificationRepository(
         [
           client.notification.findMany({
             where,
+            omit: { processingToken: true },
             orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
             skip: (page - 1) * limit,
             take: limit,
@@ -83,52 +111,6 @@ export function createNotificationRepository(
         { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
       );
       return { items, total };
-    },
-    async startAttempt(id: string, organizationId: string) {
-      return getClient().$transaction(async (client) => {
-        const changed = await client.notification.updateMany({
-          where: { id, organizationId, status: 'PENDING' },
-          data: { status: 'PROCESSING' },
-        });
-        if (!changed.count) return null;
-        return client.deliveryAttempt.create({
-          data: { notificationId: id, attemptNumber: 1 },
-        });
-      });
-    },
-    async finishAttempt(
-      id: string,
-      organizationId: string,
-      attemptId: string,
-      result: DeliveryResult,
-    ) {
-      const status = result.ok ? 'SENT' : 'FAILED';
-      await getClient().$transaction([
-        getClient().deliveryAttempt.update({
-          where: { id: attemptId },
-          data: {
-            status,
-            finishedAt: new Date(),
-            ...(result.ok
-              ? {
-                  providerMessageId: result.providerMessageId,
-                  providerResponse: {
-                    id: result.providerMessageId,
-                    httpStatus: result.httpStatus,
-                  },
-                }
-              : {
-                  errorCode: result.errorCode,
-                  errorMessage: result.errorMessage,
-                  providerResponse: { httpStatus: result.httpStatus ?? null },
-                }),
-          },
-        }),
-        getClient().notification.update({
-          where: { id, organizationId },
-          data: { status },
-        }),
-      ]);
     },
   };
 }

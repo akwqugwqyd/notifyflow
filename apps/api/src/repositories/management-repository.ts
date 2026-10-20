@@ -71,7 +71,14 @@ export function createManagementRepository(getClient: () => PrismaClient) {
         where: { organizationId },
         _count: { _all: true },
       });
-      const stats = { total: 0, sent: 0, failed: 0, pending: 0, processing: 0 };
+      const stats = {
+        total: 0,
+        sent: 0,
+        failed: 0,
+        pending: 0,
+        processing: 0,
+        unknown: 0,
+      };
       for (const group of groups) {
         stats.total += group._count._all;
         stats[

@@ -804,7 +804,8 @@
     background: #edf9f3;
     border-color: #e1f3e9;
   }
-  .status-failed {
+  .status-failed,
+  .status-unknown {
     color: #d36b78;
     background: #fff1f3;
     border-color: #fbe5e9;
