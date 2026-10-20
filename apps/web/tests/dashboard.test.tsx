@@ -22,6 +22,10 @@ const notification = {
   createdAt: org.createdAt,
   updatedAt: org.updatedAt,
   attempts: [],
+  attemptCount: 1,
+  maxAttempts: 3,
+  nextRetryAt: null,
+  exhaustedAt: null,
 };
 let loggedIn: boolean;
 let serverError: boolean;
@@ -205,6 +209,46 @@ describe('dashboard connected through the centralized API client', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Database unavailable',
     );
+  });
+  it('shows attempts used and the next scheduled retry time', async () => {
+    const fallback = fetcher.getMockImplementation()!;
+    fetcher.mockImplementation(async (url, options) =>
+      String(url) === '/api/v1/notifications/notification-1'
+        ? Response.json({
+            data: {
+              ...notification,
+              status: 'PENDING',
+              nextRetryAt: '2099-01-01T00:00:00Z',
+            },
+          })
+        : fallback(url, options),
+    );
+    mount('/notifications/notification-1');
+    expect(await screen.findByText(/failed temporarily/)).toHaveTextContent(
+      'Attempt 1 of 3',
+    );
+    expect(screen.getByText('1 / 3')).toBeInTheDocument();
+    expect(screen.getByText(/Next retry:/)).toBeInTheDocument();
+  });
+  it('shows terminal retry exhaustion without offering an unsafe automatic resend', async () => {
+    const fallback = fetcher.getMockImplementation()!;
+    fetcher.mockImplementation(async (url, options) =>
+      String(url) === '/api/v1/notifications/notification-1'
+        ? Response.json({
+            data: {
+              ...notification,
+              status: 'FAILED',
+              attemptCount: 3,
+              exhaustedAt: notification.updatedAt,
+            },
+          })
+        : fallback(url, options),
+    );
+    mount('/notifications/notification-1');
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Retry limit reached after 3 attempts',
+    );
+    expect(screen.getByText('3 / 3')).toBeInTheDocument();
   });
   it('returns to sign-in when an authenticated request expires', async () => {
     mount();

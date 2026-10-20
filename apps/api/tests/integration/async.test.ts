@@ -20,8 +20,8 @@ import { deliveryEventSchema } from '../../src/messaging/event.js';
 const database = createDatabase(readTestDatabaseUrl());
 const notifications = createNotificationRepository(() => database);
 const repository = createDeliveryRepository(database);
-const outbox = createOutboxRepository(database);
-let organizationId: string;
+let outbox: ReturnType<typeof createOutboxRepository>;
+let organizationId = '';
 const send = vi.fn(async () => ({
   ok: true as const,
   providerMessageId: 'mock-accepted',
@@ -36,8 +36,8 @@ async function accept() {
     message: 'Never sent',
     channel: 'EMAIL',
   });
-  const event = await database.outboxEvent.findUniqueOrThrow({
-    where: { notificationId: notification.id },
+  const event = await database.outboxEvent.findFirstOrThrow({
+    where: { notificationId: notification.id, attemptNumber: 1 },
   });
   return {
     notification,
@@ -46,14 +46,17 @@ async function accept() {
   };
 }
 beforeEach(async () => {
+  organizationId = '';
   organizationId = (
     await database.organization.create({
       data: { name: 'Async test ' + randomUUID() },
     })
   ).id;
+  outbox = createOutboxRepository(database, organizationId);
   send.mockClear();
 });
 afterEach(async () => {
+  if (!organizationId) return;
   await database.notification.deleteMany({ where: { organizationId } });
   await database.organization.delete({ where: { id: organizationId } });
 });
@@ -128,9 +131,13 @@ describe('durable asynchronous delivery against isolated PostgreSQL', () => {
       include: { attempts: true },
     });
     expect(row.status).toBe(
+      errorCode === 'PROVIDER_HTTP_503' ? 'PENDING' : 'UNKNOWN',
+    );
+    expect(row.attempts[0]?.status).toBe(
       errorCode === 'PROVIDER_HTTP_503' ? 'FAILED' : 'UNKNOWN',
     );
-    expect(row.attempts[0]?.status).toBe(row.status);
+    if (errorCode === 'PROVIDER_HTTP_503')
+      expect(row.nextRetryAt).not.toBeNull();
     expect(provider.send).toHaveBeenCalledOnce();
   });
   it('detects a crashed or disconnected worker and fences late provider results', async () => {
@@ -200,6 +207,10 @@ describe('durable asynchronous delivery against isolated PostgreSQL', () => {
     expect(retained.status).toBe('PENDING');
     expect(retained.publicationAttempts).toBe(1);
     expect(retained.lastError).toBe('KAFKA_PUBLISH_FAILED');
+    await database.outboxEvent.update({
+      where: { id: event.id },
+      data: { availableAt: new Date(0) },
+    });
     let acknowledge!: () => void;
     const ack = new Promise<void>((resolve) => {
       acknowledge = resolve;

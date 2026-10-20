@@ -67,7 +67,7 @@ const provider: EmailProvider = {
     const result = await mock.provider.send(input);
     if (config.scenario === 'crash' && result.ok) {
       // Deliberately skip graceful cleanup AFTER fake provider acceptance and
-      // BEFORE service.finishAttempt. Never executed by the production server.
+      // BEFORE outcome persistence. Never executed by the production server.
       writeFileSync(
         join(output, 'injected-crash.json'),
         JSON.stringify(

@@ -1,8 +1,7 @@
 import { getDatabase } from '../database.js';
 import { Prisma, type PrismaClient } from '../generated/prisma/client.js';
 import type { ListNotificationsQuery } from '../validation/notification.js';
-import { randomUUID } from 'node:crypto';
-import { deliveryEventType } from '../messaging/event.js';
+import { newDeliveryEvent } from '../messaging/event.js';
 
 export type StoredNotificationInput = {
   organizationId: string;
@@ -13,6 +12,7 @@ export type StoredNotificationInput = {
   templateId?: string;
   idempotencyKey?: string;
   requestHash?: string;
+  maxAttempts?: number;
 };
 export function createNotificationRepository(
   getClient: () => PrismaClient = getDatabase,
@@ -29,20 +29,17 @@ export function createNotificationRepository(
             data: { ...input, createdAt: clock!.now, updatedAt: clock!.now },
             omit: { processingToken: true },
           });
-          const eventId = randomUUID();
+          const event = newDeliveryEvent(row.id, row.organizationId, 1);
           await client.outboxEvent.create({
             data: {
-              id: eventId,
-              eventType: deliveryEventType,
+              id: event.eventId,
+              eventType: event.eventType,
               notificationId: row.id,
               organizationId: row.organizationId,
               createdAt: clock!.now,
-              payload: {
-                version: 1,
-                eventId,
-                notificationId: row.id,
-                organizationId: row.organizationId,
-              },
+              availableAt: clock!.now,
+              attemptNumber: 1,
+              payload: event,
             },
           });
           return row;

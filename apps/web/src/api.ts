@@ -16,6 +16,7 @@ export type Attempt = {
   errorMessage: string | null;
   startedAt: string;
   finishedAt: string | null;
+  providerStartedAt: string | null;
 };
 export type Notification = {
   id: string;
@@ -28,6 +29,10 @@ export type Notification = {
   createdAt: string;
   updatedAt: string;
   attempts?: Attempt[];
+  attemptCount: number;
+  maxAttempts: number;
+  nextRetryAt: string | null;
+  exhaustedAt: string | null;
 };
 export type Stats = {
   total: number;

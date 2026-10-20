@@ -16,6 +16,7 @@ flowchart LR
   Services --> Outbox[(Notification + outbox transaction)]
   Outbox --> Publisher[Outbox publisher]
   Publisher --> Kafka[Kafka: 6 partitions]
+  Publisher --> DeadLetters[Kafka dead-letter topic]
   Kafka --> Worker[Bounded delivery workers]
   Worker --> DB
   Worker --> Provider[Resend HTTPS API]
@@ -39,10 +40,14 @@ flowchart LR
    with acknowledgements from all available replicas, then marks it PUBLISHED.
    Failed or interrupted publication is retried; duplicate publication is possible.
 8. A worker validates the event against the persisted outbox, atomically claims
-   PENDING to PROCESSING and creates attempt 1. Provider I/O is outside transactions.
+   PENDING to PROCESSING and creates the next numbered attempt. It commits an
+   invocation marker under the claim's ownership before provider I/O.
 9. A token-fenced transaction saves the attempt and terminal notification state;
-   only then is Kafka's next offset committed. Busy duplicate events are not sent.
-10. Startup/periodic scans mark expired PROCESSING claims UNKNOWN without resend.
+   only then is Kafka's next offset committed. Confirmed transient rejections
+   atomically schedule a due outbox event instead. Busy duplicate events are not sent.
+10. Startup/periodic scans safely recover uninvoked claims; possibly invoked
+    expired claims become UNKNOWN without resend. Exhausted retries record FAILED
+    and a durable dead-letter event.
     GET/status polling exposes the eventual persisted state to the dashboard.
 
 app.ts composes the app and accepts explicit test dependencies without opening a
@@ -83,7 +88,7 @@ erDiagram
   Organization ||--o{ EmailTemplate : owns
   EmailTemplate o|--o{ Notification : snapshots
   Notification ||--o{ DeliveryAttempt : records
-  Notification ||--o| OutboxEvent : queues
+  Notification ||--o{ OutboxEvent : queues
   AdminSession {
     string tokenHash PK
     string csrfToken
@@ -110,7 +115,8 @@ than re-rendering a template. Keys are retained with records, with no cleanup jo
 
 Resend receives notification/<UUID> as its provider idempotency key. Provider
 keys are an additional bounded defense, not a permanent exactly-once guarantee.
-There are no automatic retries, including after provider timeouts. Native fetch
+Confirmed 429/503 rejections can retry within the captured budget; provider
+timeouts are UNKNOWN and never automatically retried. Native fetch
 has a ten-second abort signal; metadata is allowlisted instead of persisting raw
 provider bodies. Plain text content needs no HTML rendering or escaping.
 
@@ -119,8 +125,9 @@ stateDiagram-v2
   [*] --> PENDING: insert committed
   PENDING --> PROCESSING: claim + attempt committed
   PROCESSING --> SENT: provider accepted
-  PROCESSING --> FAILED: explicit rejection / configuration failure
-  PROCESSING --> UNKNOWN: timeout / ambiguous response / stale claim
+  PROCESSING --> PENDING: confirmed transient failure + nextRetryAt + outbox
+  PROCESSING --> FAILED: permanent failure / retries exhausted
+  PROCESSING --> UNKNOWN: uncertain provider result / possibly invoked stale claim
 ```
 
 HTTP 202 means the notification and delivery intent are committed, not sent.
@@ -133,9 +140,10 @@ UNKNOWN is terminal for automatic processing and requires manual reconciliation.
 Outbox events have a unique UUID, event type, notification/organization reference,
 JSON versioned payload, creation/publication times, publication status, lease
 ownership/expiry and publication-attempt count. A composite foreign key enforces
-that the event references the correct organization. The unique notification
-reference permits one delivery event per newly accepted notification. Status/time
-indexes support polling. No email content or credential is published to Kafka.
+that the event references the correct organization. A unique notification/event
+type/attempt constraint permits one event per delivery generation and a final
+dead-letter intent. The status/availableAt/time index supports due-event polling.
+No email content or credential is published to Kafka.
 Creation/outbox timestamps and worker claim times use the PostgreSQL clock so
 queue-delay measurements do not mix Windows and Docker VM clocks. Wall-clock
 corrections can still affect ages; synchronize clocks and use a conservative
@@ -154,19 +162,31 @@ of notifyflow-delivery-v1 divide partitions; messages within a partition are
 processed serially, while WORKER_CONCURRENCY bounds simultaneous partitions per
 process. Different notifications in one organization need not be ordered.
 
-Worker claims use an atomic conditional state update and a unique attempt-number
-constraint. The claim token fences completion updates. Already terminal events
+Worker claims lock the parent row and validate state, due time and event attempt
+generation, with an existing unique attempt-number constraint. The claim token
+fences invocation and completion updates. Already terminal events
 are acknowledged without another provider call. A busy event waits for completion
 or stale detection. Database errors leave offsets uncommitted; replay never calls
 the provider again for a PROCESSING row. Invalid events also remain unacknowledged
-and block the partition pending investigation; there is no DLQ in this phase.
+and block the partition pending investigation. The exhaustion dead-letter topic
+is not a poison-message discard path.
 
-A startup/5-second scan locks at most 100 expired claims using SKIP LOCKED, then
-atomically marks notification/unfinished attempt UNKNOWN. It never returns jobs
-to PENDING. Crashes before versus after provider acceptance cannot always be
-distinguished; the design prioritizes avoiding unsafe duplicate emails over
-fully automatic recovery. A late result cannot overwrite a fenced UNKNOWN state.
-Claims have no automatic lease renewal; tune the conservative cutoff accordingly.
+A startup/5-second scan locks at most 25 expired claims using SKIP LOCKED. A null
+providerStartedAt marker proves no invocation was permitted: it records the failed
+attempt and schedules a bounded retry, or exhausts the budget. A non-null marker
+means acceptance may have happened, so it records UNKNOWN and never resends.
+The marker itself commits before external I/O under an unexpired owner. A late
+owner cannot commit a new invocation marker or overwrite a fenced outcome. A
+process paused after its marker may resume its original call, so that claim must
+not be retried. Claims have no automatic lease
+renewal; tune the conservative cutoff accordingly. Deadline/outbox scheduling
+survives restarts and does not sleep inside a Kafka partition.
+
+Exhausted confirmed failures atomically save FAILED/exhaustedAt and a dead-letter
+outbox event. The publisher routes it to `${KAFKA_TOPIC}.dead-letter` by default,
+with the same durable publication retries. Duplicate dead-letter messages carry
+the same event ID; they never trigger delivery. PostgreSQL is authoritative and
+there is no automatic replay consumer. See [ADR 005](decisions/005-delivery-reliability.md).
 
 ## Why this remains a modular monolith
 
@@ -181,7 +201,7 @@ healthy; eventual delivery requires publisher and worker processes to run.
 The outbox adds writes, polling and retention overhead; Kafka adds partitions,
 offsets and operational cost. Single-node local Kafka is not high availability.
 Future work includes production security/replication, retention/lag monitoring,
-reconciliation tooling, explicit retry policy and DLQs when justified.
+reconciliation tooling, global provider rate limiting and safe administrative replay.
 
 See [ADR 004](decisions/004-kafka-async-delivery.md) for alternatives and delivery
 guarantees, [operations](async-operations.md) for startup/recovery, and the

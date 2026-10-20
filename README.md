@@ -14,6 +14,7 @@ Playwright, Apache Kafka 3.9.1, and KafkaJS 2.2.4. One npm-workspaces lockfile a
 - Expiring HTTP-only administrator sessions with CSRF and origin protection.
 - EMAIL creation, paginated/filterable history, details and real dashboard counts.
 - Concurrent API/worker idempotency, transactional outbox, Kafka delivery, and persisted attempts.
+- Bounded transient-failure retries, persisted backoff, dead-letter events and safe claim recovery.
 - Reusable plain text templates and a responsive administration dashboard.
 
 ```mermaid
@@ -163,7 +164,11 @@ always mock external delivery.
 SENT means provider accepted the request; it does not confirm inbox delivery.
 
 A timeout/network error records PROVIDER_OUTCOME_UNKNOWN and UNKNOWN, with acceptance
-unknown. No automatic retry occurs. Inspect Resend before deciding on a new send.
+unknown. It is never automatically retried. Explicit 429/503 rejections can retry
+up to three total attempts, with approximately 5s/10s exponential backoff and jitter.
+Dashboard details show the next retry time and attempt history. Exhausted confirmed
+failures become FAILED and enqueue a dead-letter event. Inspect Resend before
+deciding on a replacement for an uncertain send.
 The stable notification UUID is used as the provider idempotency key; Resend's
 [documented idempotency window](https://resend.com/docs/dashboard/emails/idempotency-keys)
 does not replace durable application idempotency.
@@ -262,10 +267,11 @@ is configured. npm.cmd run db:down removes containers but retains development
 data in the named volume; do not delete that volume to restart the application.
 
 The local application has one global administrator, asynchronous email delivery,
-no automatic provider retry, and no inbox-confirmation webhooks. There is no
-multi-user RBAC, Redis, scheduling, DLQ, advanced retry scheduling, or deployment.
-Stale PROCESSING jobs become UNKNOWN; ambiguous provider acceptance requires
-manual reconciliation and is never automatically resent. Legacy PENDING rows
+bounded safe retries and no inbox-confirmation webhooks. There is no multi-user
+RBAC, Redis, user scheduling, automatic dead-letter replay or deployment.
+Stale PROCESSING jobs can retry only when the durable invocation marker proves
+the provider was not invoked. Other abandoned claims become UNKNOWN and require
+manual reconciliation. Legacy PENDING rows
 without outbox events remain untouched. The single broker is a local setup,
 not a high-availability production cluster. See [async operations and recovery](docs/async-operations.md).
 
@@ -279,3 +285,5 @@ not a high-availability production cluster. See [async operations and recovery](
 - [ADR 003: authenticated synchronous MVP](docs/decisions/003-local-mvp.md)
 - [ADR 004: Kafka outbox and delivery guarantees](docs/decisions/004-kafka-async-delivery.md)
 - [Async startup, scaling, failure tests and recovery](docs/async-operations.md)
+- [Retry policy, dead letters and recovery](docs/delivery-reliability.md)
+- [ADR 005: delivery reliability](docs/decisions/005-delivery-reliability.md)

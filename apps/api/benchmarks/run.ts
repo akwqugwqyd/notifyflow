@@ -24,7 +24,7 @@ import {
   readBenchmarkConfig,
 } from './config.js';
 import { readMessagingConfig } from '../src/messaging/config.js';
-import { ensureDeliveryTopic } from '../src/messaging/kafka.js';
+import { ensureMessagingTopics } from '../src/messaging/kafka.js';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 const require = createRequire(import.meta.url);
@@ -128,6 +128,9 @@ async function startServer(scenario = config.scenario) {
         BENCH_DELAY_MS: String(config.delayMs),
         BENCH_FAIL_EVERY: String(config.failEvery),
         BENCH_ARCHITECTURE: config.architecture,
+        // Preserve the original one-attempt benchmark comparison. Reliability
+        // scenarios are exercised separately by the isolated reliability suite.
+        DELIVERY_MAX_ATTEMPTS: '1',
         BENCH_SCENARIO: scenario,
         BENCH_RUN_ID: runId,
         BENCH_ORGANIZATION_ID: organizationId!,
@@ -322,7 +325,7 @@ try {
       )
     )
       throw new Error('Benchmark Kafka identity mismatch');
-    await ensureDeliveryTopic(
+    await ensureMessagingTopics(
       readMessagingConfig({
         KAFKA_BROKERS: '127.0.0.1:19592',
         KAFKA_TOPIC: 'notifyflow.benchmark.' + runId,

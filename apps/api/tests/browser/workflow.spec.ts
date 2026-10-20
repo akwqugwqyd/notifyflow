@@ -126,6 +126,10 @@ test('local administrator completes the notification workflow in a browser', asy
       )
       .toBe(true);
     await page.reload();
+    // Selection is in memory; a reload may choose another pre-existing test
+    // organization. Re-select only this run's workspace instead of assuming
+    // that the isolated test database is empty.
+    await page.getByLabel('Active organization').selectOption(organizationId);
     await expect(
       page.getByRole('link', { name: 'Browser workflow', exact: true }),
     ).toBeVisible();

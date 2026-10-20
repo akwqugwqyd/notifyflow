@@ -5,11 +5,22 @@ import type { EmailProvider, DeliveryResult } from './email-provider.js';
 export function createDeliveryService(
   repository: DeliveryRepository,
   provider: EmailProvider,
+  claimLeaseMs = 60_000,
 ) {
   return {
     async process(event: DeliveryEvent) {
       const claim = await repository.claim(event);
       if (claim.kind !== 'claimed') return claim.kind;
+      // A failed marker commit or an expired owner must never invoke the provider.
+      if (
+        !(await repository.beginInvocation(
+          claim.notification.id,
+          claim.attempt.id,
+          claim.token,
+          claimLeaseMs,
+        ))
+      )
+        return 'busy' as const;
       let result: DeliveryResult;
       try {
         result = await provider.send(claim.notification);

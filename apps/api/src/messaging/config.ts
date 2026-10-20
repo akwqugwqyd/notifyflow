@@ -1,3 +1,4 @@
+import { readRetryPolicy } from '../services/retry-policy.js';
 export function readMessagingConfig(env: NodeJS.ProcessEnv = process.env) {
   const integer = (
     name: string,
@@ -27,16 +28,21 @@ export function readMessagingConfig(env: NodeJS.ProcessEnv = process.env) {
     throw new Error('Invalid KAFKA_BROKERS');
   const topic = env.KAFKA_TOPIC ?? 'notifyflow.notification-delivery.v1';
   const groupId = env.KAFKA_GROUP_ID ?? 'notifyflow-delivery-v1';
+  const deadLetterTopic = env.KAFKA_DEAD_LETTER_TOPIC ?? `${topic}.dead-letter`;
   if (
-    ![topic, groupId].every((value) =>
+    ![topic, groupId, deadLetterTopic].every((value) =>
       /^[a-zA-Z0-9][a-zA-Z0-9._-]{2,199}$/.test(value),
     )
   )
     throw new Error('Invalid Kafka topic or consumer group');
+  if (topic === deadLetterTopic)
+    throw new Error('Delivery and dead-letter topics must differ');
   return {
     brokers,
     topic,
     groupId,
+    deadLetterTopic,
+    retry: readRetryPolicy(env),
     concurrency: integer('WORKER_CONCURRENCY', 3, 1, 12),
     claimLeaseMs: integer('WORKER_CLAIM_LEASE_MS', 60_000, 30_000, 600_000),
     outboxLeaseMs: integer('OUTBOX_LEASE_MS', 60_000, 30_000, 600_000),

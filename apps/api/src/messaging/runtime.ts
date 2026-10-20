@@ -51,8 +51,12 @@ export async function startDeliveryWorker(
   provider: EmailProvider,
   signal: AbortSignal,
 ) {
-  const repository = createDeliveryRepository(database);
-  const service = createDeliveryService(repository, provider);
+  const repository = createDeliveryRepository(database, config.retry);
+  const service = createDeliveryService(
+    repository,
+    provider,
+    config.claimLeaseMs,
+  );
   const consumer = createKafka(config).consumer({
     groupId: config.groupId,
     sessionTimeout: 30_000,
