@@ -183,6 +183,19 @@ providers. CI runs the real-broker tests too. Browser tests use a test-only
 asynchronous outbox pump against PostgreSQL; Kafka transport is tested separately.
 No automated test sends email. Cleanup deletes only suite-owned rows/topics.
 
+Topic setup waits for usable partition leaders on both delivery and dead-letter
+topics, including when the topics already exist. KafkaJS 2.2.4's built-in
+`createTopics` leader wait retries `LEADER_NOT_AVAILABLE` but can fail on
+`UNKNOWN_TOPIC_OR_PARTITION` while a newly created topic's metadata propagates.
+NotifyFlow uses an explicit metadata check with a 30-second polling budget and
+retries only those transient topic/leader errors; individual Kafka requests retain
+their configured timeouts. Authorization and other unexpected errors fail
+immediately. See the [pinned KafkaJS implementation](https://github.com/tulios/kafkajs/blob/v2.2.4/src/admin/index.js).
+
+In GitHub Actions, `.env.test not found` is expected because CI supplies test
+variables directly. A Prisma update notice also does not indicate a failed test.
+Use the first failed assertion or error stack to diagnose a failing run.
+
 ```powershell
 npm.cmd run bench:async:up
 $env:BENCH_ARCHITECTURE = 'async' # or sync for the frozen benchmark baseline

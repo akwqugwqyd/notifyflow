@@ -45,7 +45,9 @@ export async function ensureMessagingTopics(config: MessagingConfig) {
   try {
     await admin.connect();
     await admin.createTopics({
-      waitForLeaders: true,
+      // KafkaJS 2.2.4's built-in leader wait only retries LEADER_NOT_AVAILABLE.
+      // KRaft can also return UNKNOWN_TOPIC_OR_PARTITION just after creation.
+      waitForLeaders: false,
       topics: [
         {
           topic: config.topic,
@@ -61,6 +63,47 @@ export async function ensureMessagingTopics(config: MessagingConfig) {
         },
       ],
     });
+    const topics = [config.topic, config.deadLetterTopic];
+    const deadline = performance.now() + 30_000;
+    let lastError: unknown;
+    for (;;) {
+      try {
+        const metadata = await admin.fetchTopicMetadata({ topics });
+        if (
+          topics.every((name) => {
+            const topic = metadata.topics.find((entry) => entry.name === name);
+            return (
+              topic &&
+              topic.partitions.length > 0 &&
+              topic.partitions.every(
+                (partition) =>
+                  partition.partitionErrorCode === 0 && partition.leader >= 0,
+              )
+            );
+          })
+        )
+          return;
+      } catch (error) {
+        if (
+          !(error instanceof Error) ||
+          !('type' in error) ||
+          typeof error.type !== 'string' ||
+          ![
+            'UNKNOWN_TOPIC_OR_PARTITION',
+            'LEADER_NOT_AVAILABLE',
+            'NOT_LEADER_FOR_PARTITION',
+          ].includes(error.type)
+        )
+          throw error;
+        lastError = error;
+      }
+      if (performance.now() >= deadline)
+        throw new Error(
+          'Kafka topic leaders did not become ready within 30 seconds',
+          { cause: lastError },
+        );
+      await new Promise<void>((resolve) => setTimeout(resolve, 100));
+    }
   } finally {
     await admin.disconnect();
   }
