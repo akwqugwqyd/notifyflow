@@ -1,0 +1,7 @@
+FROM apache/kafka:3.9.1
+USER root
+RUN apk add --no-cache su-exec tini
+COPY --chmod=755 infra/railway/start-kafka.sh /usr/local/bin/notifyflow-kafka
+ENTRYPOINT ["/sbin/tini", "--", "/usr/local/bin/notifyflow-kafka"]
+HEALTHCHECK --interval=15s --timeout=10s --start-period=30s --retries=10 \
+    CMD /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null 2>&1 || exit 1

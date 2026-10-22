@@ -2,7 +2,8 @@ import express from 'express';
 import { errorHandler } from './middleware/error-handler.js';
 import { notFound } from './middleware/not-found.js';
 import { requestLogger } from './middleware/request-logger.js';
-import { healthRouter } from './routes/health.js';
+import { createHealthRouter } from './routes/health.js';
+import { checkDatabaseReady } from './services/readiness.js';
 import { createNotificationRepository } from './repositories/notification-repository.js';
 import { createNotificationRouter } from './routes/notifications.js';
 import {
@@ -39,7 +40,7 @@ export function createApp(
     next();
   });
   app.use(express.json({ limit: '100kb' }));
-  app.use(healthRouter);
+  app.use(createHealthRouter(() => checkDatabaseReady(getClient())));
   app.use(
     '/api',
     createManagementRouter(createManagementRepository(getClient), auth),

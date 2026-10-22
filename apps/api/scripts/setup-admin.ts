@@ -5,7 +5,9 @@ import { hashPassword, randomToken } from '../src/security.js';
 // Writes only the ignored local .env. Never changes a configured account silently.
 const path = '.env';
 const current = existsSync(path) ? readFileSync(path, 'utf8') : '';
+const printHash = process.argv.includes('--print-hash');
 if (
+  !printHash &&
   /^ADMIN_PASSWORD_HASH=.+$/m.test(current) &&
   !process.argv.includes('--replace')
 ) {
@@ -17,10 +19,13 @@ if (
   if (password.length < 16 || password.length > 256)
     throw new Error('Admin password must be 16..256 characters');
   const hash = await hashPassword(password);
-  const updated = current.replace(/^ADMIN_PASSWORD_HASH=.*\r?\n?/gm, '');
-  writeFileSync(path, `${updated.trimEnd()}\nADMIN_PASSWORD_HASH=${hash}\n`, {
-    mode: 0o600,
-  });
+  if (printHash) console.info(`ADMIN_PASSWORD_HASH=${hash}`);
+  else {
+    const updated = current.replace(/^ADMIN_PASSWORD_HASH=.*\r?\n?/gm, '');
+    writeFileSync(path, `${updated.trimEnd()}\nADMIN_PASSWORD_HASH=${hash}\n`, {
+      mode: 0o600,
+    });
+  }
   if (!process.env.NOTIFYFLOW_ADMIN_PASSWORD) {
     // Deliberately displayed once locally; never logged by the running server.
     console.info(

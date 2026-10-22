@@ -2,20 +2,33 @@ import { getDatabase, disconnectDatabase } from './database.js';
 import { readMessagingConfig } from './messaging/config.js';
 import { startDeliveryWorker } from './messaging/runtime.js';
 import { createResendProvider } from './services/email-provider.js';
+import {
+  startProcessHealth,
+  checkDatabaseReady,
+  checkKafkaReady,
+} from './services/readiness.js';
 
 const stop = new AbortController();
+const config = readMessagingConfig();
+let health: Awaited<ReturnType<typeof startProcessHealth>>;
 const shutdown = () => {
   stop.abort();
+  health?.close();
   setTimeout(() => process.exit(1), 30_000).unref();
 };
 process.once('SIGINT', shutdown);
 process.once('SIGTERM', shutdown);
 let close: Awaited<ReturnType<typeof startDeliveryWorker>> | undefined;
 try {
+  health = await startProcessHealth('notifyflow-worker', async () => {
+    if (!close?.isReady()) throw new Error('Worker not joined');
+    await checkDatabaseReady(getDatabase());
+    await checkKafkaReady(config);
+  });
   await getDatabase().$queryRaw`SELECT 1`;
   close = await startDeliveryWorker(
     getDatabase(),
-    readMessagingConfig(),
+    config,
     createResendProvider(),
     stop.signal,
   );
@@ -32,6 +45,7 @@ try {
   process.exitCode = 1;
 } finally {
   stop.abort();
+  health?.close();
   await close?.();
   await disconnectDatabase();
 }

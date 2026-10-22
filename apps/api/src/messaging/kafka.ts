@@ -2,15 +2,22 @@ import { Kafka, logLevel } from 'kafkajs';
 import type { MessagingConfig } from './config.js';
 import { isDeadLetterEvent, type OutboxPayload } from './event.js';
 
-export function createKafka(config: MessagingConfig) {
+export function createKafka(
+  config: MessagingConfig,
+  probe?: { retries: number; requestTimeout: number },
+) {
   // Do not let the library dump broker errors containing serialized payloads.
   return new Kafka({
     clientId: 'notifyflow',
     brokers: config.brokers,
     logLevel: logLevel.NOTHING,
     connectionTimeout: 3_000,
-    requestTimeout: 10_000,
-    retry: { retries: 5, initialRetryTime: 300, maxRetryTime: 3_000 },
+    requestTimeout: probe?.requestTimeout ?? 10_000,
+    retry: {
+      retries: probe?.retries ?? 5,
+      initialRetryTime: 300,
+      maxRetryTime: 3_000,
+    },
   });
 }
 export function createKafkaPublisher(config: MessagingConfig) {

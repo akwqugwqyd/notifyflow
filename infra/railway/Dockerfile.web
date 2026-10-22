@@ -1,0 +1,28 @@
+FROM node:24-bookworm-slim AS build
+WORKDIR /app
+COPY package.json package-lock.json ./
+COPY apps/api/package.json apps/api/package.json
+COPY apps/web/package.json apps/web/package.json
+RUN npm ci --include=dev --workspace=@notifyflow/web --include-workspace-root --no-audit --no-fund
+COPY apps/web/ apps/web/
+ARG VITE_API_BASE_URL=
+ENV VITE_API_BASE_URL=$VITE_API_BASE_URL
+RUN npm run build --workspace=@notifyflow/web
+
+FROM node:24-bookworm-slim AS dependencies
+WORKDIR /app
+COPY package.json package-lock.json ./
+COPY apps/api/package.json apps/api/package.json
+COPY apps/web/package.json apps/web/package.json
+RUN npm ci --omit=dev --workspace=@notifyflow/web --include-workspace-root=false --no-audit --no-fund
+
+FROM node:24-bookworm-slim AS runtime
+WORKDIR /app
+ENV NODE_ENV=production HOST=::
+COPY --from=dependencies /app/node_modules/ node_modules/
+COPY --from=dependencies /app/package.json ./
+COPY --from=dependencies /app/apps/web/package.json apps/web/package.json
+COPY --from=build /app/apps/web/dist/ apps/web/dist/
+COPY --from=build /app/apps/web/dist-server/ apps/web/dist-server/
+USER node
+CMD ["node", "apps/web/dist-server/index.js"]

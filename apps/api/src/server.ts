@@ -3,13 +3,13 @@ import { readConfig, readAdminConfig } from './config.js';
 import { disconnectDatabase, getDatabase } from './database.js';
 
 async function start() {
-  const { port } = readConfig();
+  const { port, host } = readConfig();
   readAdminConfig();
   await getDatabase().$queryRaw`SELECT 1`;
 
-  // This MVP remains a loopback-only development application.
-  const server = app.listen(port, '127.0.0.1', () => {
-    console.info(`notifyflow-api listening on http://127.0.0.1:${port}`);
+  // IPv6 wildcard also accepts IPv4 on Linux; required by private networking.
+  const server = app.listen(port, host, () => {
+    console.info('notifyflow-api listening', { host, port });
   });
 
   server.on('error', () => {

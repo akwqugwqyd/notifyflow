@@ -31,6 +31,7 @@ let loggedIn: boolean;
 let serverError: boolean;
 const fetcher = vi.fn<typeof fetch>();
 beforeEach(() => {
+  vi.unstubAllEnvs();
   loggedIn = true;
   serverError = false;
   setCsrfToken('');
@@ -72,6 +73,35 @@ beforeEach(() => {
       });
     return json({ error: { message: 'Not found' } }, 404);
   });
+});
+
+it('uses a configured public origin while preserving same-origin cookie credentials', async () => {
+  vi.stubEnv('VITE_API_BASE_URL', window.location.origin);
+  try {
+    fetcher.mockResolvedValueOnce(
+      Response.json({ data: { authenticated: true } }),
+    );
+    await api('/admin/session');
+    expect(fetcher).toHaveBeenCalledWith(
+      `${window.location.origin}/api/admin/session`,
+      expect.objectContaining({ credentials: 'same-origin' }),
+    );
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+it('never sends a session or CSRF token to a configured different API origin', async () => {
+  vi.stubEnv('VITE_API_BASE_URL', 'https://other.example.invalid');
+  try {
+    setCsrfToken('synthetic-csrf');
+    await expect(api('/admin/logout', { method: 'POST' })).rejects.toThrow(
+      'Cannot reach the API',
+    );
+    expect(fetcher).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });
 const mount = (path = '/') =>
   render(

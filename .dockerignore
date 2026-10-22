@@ -1,0 +1,29 @@
+# Whitelist build inputs. Local secrets, Git data, tests, reports and dependency
+# directories cannot enter an image even when present in the working tree.
+**
+!package.json
+!package-lock.json
+!apps/
+!apps/api/
+!apps/api/package.json
+!apps/api/tsconfig*.json
+!apps/api/prisma.config.ts
+!apps/api/prisma/
+!apps/api/prisma/**
+!apps/api/src/
+!apps/api/src/**
+apps/api/src/generated/
+!apps/web/
+!apps/web/package.json
+!apps/web/tsconfig*.json
+!apps/web/vite.config.ts
+!apps/web/index.html
+!apps/web/src/
+!apps/web/src/**
+!apps/web/server/
+!apps/web/server/**
+!infra/
+!infra/railway/
+!infra/railway/**
+**/.env
+**/.env.*
