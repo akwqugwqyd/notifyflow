@@ -116,7 +116,12 @@ export async function api<T>(
     headers['X-CSRF-Token'] = csrfToken;
   let response: Response;
   try {
-    response = await fetch(`/api${path}`, {
+    const base = import.meta.env.VITE_API_BASE_URL ?? '';
+    // Staging keeps one browser origin: no private DNS in the bundle and no
+    // cross-site cookie/CORS relaxation. This is a public build-time setting.
+    if (base && new URL(base).origin !== window.location.origin)
+      throw new Error('API base URL must match the frontend origin');
+    response = await fetch(`${base}/api${path}`, {
       method: options.method ?? 'GET',
       credentials: 'same-origin',
       headers,

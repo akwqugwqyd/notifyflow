@@ -209,6 +209,13 @@ guarantees, [operations](async-operations.md) for startup/recovery, and the
 
 ## Validation and external references
 
+The [Railway staging preparation](railway-staging.md) adds independently runnable
+production entrypoints for the four existing application roles. Only the web
+static server/gateway is public; it forwards same-origin browser requests to the
+private API. PostgreSQL, Kafka, publisher and worker stay on private networking.
+The schema, transactional outbox and retry/UNKNOWN transitions are unchanged.
+See that guide for KRaft persistence, health checks and deployment boundaries.
+
 Database-free tests exercise HTTP validation, security utilities and mocked
 provider transport. Dedicated PostgreSQL tests exercise real migrations,
 authentication, tenant boundaries, uniqueness races and attempt transactions.

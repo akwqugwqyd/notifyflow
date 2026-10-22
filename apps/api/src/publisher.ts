@@ -1,21 +1,35 @@
 import { getDatabase, disconnectDatabase } from './database.js';
 import { readMessagingConfig } from './messaging/config.js';
 import { runOutboxPublisher } from './messaging/runtime.js';
+import {
+  startProcessHealth,
+  checkDatabaseReady,
+  checkKafkaReady,
+} from './services/readiness.js';
 
 const stop = new AbortController();
+const config = readMessagingConfig();
+let health: Awaited<ReturnType<typeof startProcessHealth>>;
 const shutdown = () => {
   stop.abort();
+  health?.close();
   setTimeout(() => process.exit(1), 30_000).unref();
 };
 process.once('SIGINT', shutdown);
 process.once('SIGTERM', shutdown);
 try {
+  health = await startProcessHealth('notifyflow-publisher', async () => {
+    if (stop.signal.aborted) throw new Error('Publisher stopping');
+    await checkDatabaseReady(getDatabase());
+    await checkKafkaReady(config);
+  });
   await getDatabase().$queryRaw`SELECT 1`;
   console.info('Outbox publisher started');
-  await runOutboxPublisher(getDatabase(), readMessagingConfig(), stop.signal);
+  await runOutboxPublisher(getDatabase(), config, stop.signal);
 } catch {
   console.error('Outbox publisher failed');
   process.exitCode = 1;
 } finally {
+  health?.close();
   await disconnectDatabase();
 }

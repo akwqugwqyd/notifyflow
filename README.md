@@ -142,8 +142,9 @@ Keep all four terminals open. Avoid starting a second API if one already occupie
 Use Ctrl+C in its terminal to stop a foreground process.
 
 For compiled builds: npm.cmd run build builds both apps. npm.cmd start runs the
-compiled API (build first). Vite development proxying is the supported local
-dashboard setup; production static hosting/reverse proxies are not configured.
+compiled API (build first). Vite development proxying remains the local dashboard
+setup. Railway staging uses the production web server, private API gateway and
+separate API/publisher/worker processes; see [Railway staging](docs/railway-staging.md).
 
 ## Email provider setup
 
@@ -262,13 +263,13 @@ controlled delivery crash experiment, see [the benchmark guide](docs/benchmarks/
 These commands use a separate disposable database and never send real email.
 
 Keep changes scoped, review migration SQL, run checks before a commit, and keep
-.env files, generated Client, database data and secrets out of Git. No deployment
-is configured. npm.cmd run db:down removes containers but retains development
+.env files, generated Client, database data and secrets out of Git. Deployment
+configuration is prepared, but nothing has been deployed. npm.cmd run db:down removes containers but retains development
 data in the named volume; do not delete that volume to restart the application.
 
 The local application has one global administrator, asynchronous email delivery,
 bounded safe retries and no inbox-confirmation webhooks. There is no multi-user
-RBAC, Redis, user scheduling, automatic dead-letter replay or deployment.
+RBAC, Redis, user scheduling or automatic dead-letter replay.
 Stale PROCESSING jobs can retry only when the durable invocation marker proves
 the provider was not invoked. Other abandoned claims become UNKNOWN and require
 manual reconciliation. Legacy PENDING rows
@@ -287,3 +288,4 @@ not a high-availability production cluster. See [async operations and recovery](
 - [Async startup, scaling, failure tests and recovery](docs/async-operations.md)
 - [Retry policy, dead letters and recovery](docs/delivery-reliability.md)
 - [ADR 005: delivery reliability](docs/decisions/005-delivery-reliability.md)
+- [Railway staging services, secrets, migrations and rollback](docs/railway-staging.md)

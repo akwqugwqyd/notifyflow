@@ -1,0 +1,609 @@
+# Railway staging deployment
+
+Status: deployment preparation only. No Railway resource has been provisioned or
+deployed by this change. Local development continues using `infra/compose.yml`.
+Configure services explicitly; this guide does not depend on Compose import.
+
+This initial deployment uses **Railway dashboard settings and Dockerfiles**.
+Railway's [Config as Code deprecation notice](https://docs.railway.com/config-as-code)
+states that new services cannot opt into the old JSON/TOML mechanism. Do not
+select a Config File Path or introduce Railway Infrastructure as Code for this
+stage. Existing `infra/railway/*.json` files are retained as unused references;
+none of the instructions below depends on them. If reusing an older service,
+clear any legacy config-file association before editing dashboard settings so
+file-based overrides cannot silently replace the values entered there.
+
+## Services and network boundary
+
+Create **six services in one staging environment and region** with these names:
+
+| Service     | Dockerfile path, relative to repository root | Public access      | Persistent volume                   |
+| ----------- | -------------------------------------------- | ------------------ | ----------------------------------- |
+| `web`       | `infra/railway/Dockerfile.web`               | One HTTPS domain   | None                                |
+| `api`       | `infra/railway/Dockerfile.api`               | None               | None                                |
+| `publisher` | `infra/railway/Dockerfile.api`               | None               | None                                |
+| `worker`    | `infra/railway/Dockerfile.api`               | None               | None                                |
+| `postgres`  | None; Railway PostgreSQL **17** template     | None; no TCP proxy | Template's PostgreSQL 17 data mount |
+| `kafka`     | `infra/railway/Dockerfile.kafka`             | None; no TCP proxy | `/var/lib/kafka/data`               |
+
+The API, publisher and worker share one codebase, schema and release contract.
+They are separate processes of the existing modular monolith. Each Railway
+application service builds from the whole monorepo, with its own start command.
+
+```mermaid
+flowchart LR
+  Browser[Reviewer browser] -->|HTTPS + staging gate| Web[web: static React + /api gateway]
+  Client[Organization API client] -->|HTTPS + Bearer key| Web
+  Web -->|private HTTP| API[api]
+  API --> PG[(postgres: PostgreSQL 17)]
+  Publisher[publisher] --> PG
+  Publisher --> Kafka[(kafka: delivery + dead-letter topics)]
+  Kafka --> Worker[worker]
+  Worker --> PG
+  Worker -->|HTTPS| Resend[Resend]
+```
+
+Only `web` needs a public domain. Its server forwards `/api` to the configured
+API origin over Railway's private network. The browser never receives a private
+DNS name. Do not add a domain or TCP proxy to the other five services. Disable
+serverless/sleeping for the API, publisher, worker and infrastructure; queued
+delivery needs running processes. Start with one replica of each service.
+
+Railway internal DNS is environment-scoped. New environments support IPv4/IPv6;
+older ones can be IPv6-only. Node HTTP services bind to `::` in production, and
+the broker binds its listeners to `[::]`. Private network access is runtime-only;
+builds must not connect to PostgreSQL or Kafka. See
+[private networking](https://docs.railway.com/networking/private-networking/how-it-works).
+
+## Dashboard build and process settings
+
+For each of the five repository-backed services:
+
+1. Open the service's **Settings** and connect the same repository and reviewed
+   branch/ref. Keep automatic deployments disabled while preparing the service.
+2. Set **Root Directory** to `/` (repository root). Keep the entire npm workspace
+   available; do not choose `apps/api`, `apps/web` or `infra/railway` as the root.
+3. In the service's **Variables** tab, set `RAILWAY_DOCKERFILE_PATH` to the exact
+   relative Dockerfile path in the table above. This is Railway's documented
+   dashboard method for selecting a non-default Dockerfile; it needs no JSON/TOML
+   file. A Dockerfile path selector, where shown in Settings, must use the same
+   path. Do not confuse either with the deprecated **Config File Path** control.
+4. Leave **Custom Build Command** empty. The selected Dockerfile runs its own
+   dependency installation and workspace build. Remove inferred Railpack/npm
+   build commands and review that the resolved builder is Dockerfile before
+   authorizing a deployment. Leave watch paths unrestricted initially so changes
+   to the shared lockfile/manifests are included.
+5. Enter the following **Deploy** settings manually. All command paths start in
+   the image's `/app` working directory, not in an individual workspace.
+
+| Service     | Custom Start Command                   | Healthcheck Path            | Pre-deploy Command  |
+| ----------- | -------------------------------------- | --------------------------- | ------------------- |
+| `web`       | `node apps/web/dist-server/index.js`   | `/health`                   | Empty               |
+| `api`       | `node apps/api/dist/server.js`         | `/ready`                    | `npm run db:deploy` |
+| `publisher` | `node apps/api/dist/publisher.js`      | `/ready`                    | Empty               |
+| `worker`    | `node apps/api/dist/worker.js`         | `/ready`                    | Empty               |
+| `kafka`     | **Empty; retain the image ENTRYPOINT** | **Empty; no HTTP endpoint** | Empty               |
+
+Set **Healthcheck Timeout = 120 seconds** on the four Node services, with
+`PORT=8080`. On the API, enter its pre-deploy command first, then set the displayed
+**Pre-deploy Timeout = 300 seconds**. Do not run migrations on the other services.
+
+For the five repository-backed services, set **Restart Policy = On Failure** and
+**Max Retries = 10**, with one replica. Set **Draining Time = 35 seconds** for the
+four Node services and **60 seconds** for Kafka; use **Overlap Time = 0 seconds**
+for this initial staging setup. These are dashboard settings, not values loaded
+from the unused JSON files. If teardown controls are not displayed, the documented
+equivalents are `RAILWAY_DEPLOYMENT_DRAINING_SECONDS` (`35` or `60`) and
+`RAILWAY_DEPLOYMENT_OVERLAP_SECONDS=0` in that service's Variables tab. See
+[deployment teardown](https://docs.railway.com/deployments/deployment-teardown).
+
+Create `postgres` from the PostgreSQL 17 template instead of a repository
+Dockerfile. Keep its template start command, credential variables and persistent
+data mount; verify `PGDATA` is inside that mount. Check readiness with PostgreSQL's
+`pg_isready` inside the service. Do not copy the Node service's HTTP healthcheck,
+port or migration settings onto it.
+
+Equivalent local workspace commands, for reference:
+
+| Role      | Equivalent workspace build after `npm ci --include=dev` | Production start from repository/image root |
+| --------- | ------------------------------------------------------- | ------------------------------------------- |
+| Frontend  | `npm run build --workspace=@notifyflow/web`             | `node apps/web/dist-server/index.js`        |
+| API       | `npm run build --workspace=@notifyflow/api`             | `node apps/api/dist/server.js`              |
+| Publisher | Same API build                                          | `node apps/api/dist/publisher.js`           |
+| Worker    | Same API build                                          | `node apps/api/dist/worker.js`              |
+
+The Dockerfiles are independent of the legacy JSON files: API, publisher and
+worker use `Dockerfile.api`; frontend uses `Dockerfile.web`; Kafka uses
+`Dockerfile.kafka`. Runtime Node processes run as the unprivileged `node` user and
+receive SIGTERM directly. TypeScript, Vite and `tsx` are build/development tools;
+production uses compiled JavaScript. Prisma CLI is retained as a production
+dependency because the API image runs migrations in a pre-deploy container.
+
+`.dockerignore` whitelists source/manifests/migrations/configuration and excludes
+local environment files, `.git`, installed packages, tests, reports and caches.
+No credentials are Docker build arguments. The only frontend build argument is
+the public `VITE_API_BASE_URL`. See
+[Dockerfile selection](https://docs.railway.com/builds/dockerfiles) and
+[shared monorepos](https://docs.railway.com/deployments/monorepo).
+
+## Application variables
+
+Set variables in Railway, not in committed files. The examples below use the
+exact service names from this guide; references must match your actual names.
+Choose `PORT=8080` on each application service to make the private target port
+explicit. The programs still read the `PORT` supplied through their environment.
+
+| Variable                  | Services                               | Value/purpose                                                                                      |
+| ------------------------- | -------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `RAILWAY_DOCKERFILE_PATH` | Each repository-backed service         | Exact path from the service table; selects the Dockerfile through dashboard variables              |
+| `NODE_ENV`                | All four apps                          | `production` (already in Docker images)                                                            |
+| `HOST`                    | All four apps                          | `::` (already in Docker images); accepts private IPv6 and IPv4 on Linux                            |
+| `PORT`                    | All four apps                          | `8080`; separate containers can reuse the same port                                                |
+| `DATABASE_URL`            | API, publisher, worker                 | `${{postgres.DATABASE_URL}}`; verify this is the private URL, not `DATABASE_PUBLIC_URL`            |
+| `APP_ORIGIN`              | API                                    | Exact public web origin, such as `https://<web-domain>`; no trailing slash                         |
+| `ADMIN_PASSWORD_HASH`     | API                                    | Separate staging administrator's salted scrypt hash                                                |
+| `API_UPSTREAM_URL`        | Web runtime                            | `http://${{api.RAILWAY_PRIVATE_DOMAIN}}:${{api.PORT}}`                                             |
+| `VITE_API_BASE_URL`       | Web build                              | Leave empty: browser uses same-origin `/api`. Optional exact public HTTPS **web** origin, no slash |
+| `STAGING_ACCESS_USERNAME` | Web runtime                            | Reviewer username, 1..64 letters/digits/`.`/`_`/`-`                                                |
+| `STAGING_ACCESS_PASSWORD` | Web runtime                            | Separate randomly generated 24..256 character staging access secret                                |
+| `KAFKA_BROKERS`           | Publisher, worker; API for topic setup | `${{kafka.RAILWAY_PRIVATE_DOMAIN}}:9092`                                                           |
+| `KAFKA_TOPIC`             | Publisher, worker; API for setup       | `notifyflow.notification-delivery.v1`                                                              |
+| `KAFKA_DEAD_LETTER_TOPIC` | Same                                   | `notifyflow.notification-delivery.v1.dead-letter`                                                  |
+| `KAFKA_GROUP_ID`          | Worker                                 | `notifyflow-staging-delivery-v1`; keep stable across restarts                                      |
+| `PROCESS_HEALTH_ENABLED`  | Publisher, worker only                 | `true`; opens their private health listener on `PORT`                                              |
+| `RESEND_API_KEY`          | Worker only                            | Dedicated staging provider credential                                                              |
+| `EMAIL_FROM`              | Worker only                            | Resend-authorized staging sender                                                                   |
+
+The API's normal request path needs only PostgreSQL, not Kafka or Resend. Its
+Kafka variables are used by the topic-setup command, not notification acceptance.
+Never share development database credentials or copy the development `.env` to
+Railway. Do not put credentials, hashes, private DNS names or API keys in `VITE_*`.
+Vite values are compiled into public JavaScript; changing one requires rebuilding
+`web`, whereas changing `API_UPSTREAM_URL` requires restarting/redeploying it.
+See [Vite environment variables](https://vite.dev/guide/env-and-mode).
+
+Existing reliability settings remain supported:
+
+| Variable                      | Services                                     | Default            |
+| ----------------------------- | -------------------------------------------- | ------------------ |
+| `DELIVERY_MAX_ATTEMPTS`       | API captures budget; keep workers consistent | `3` total attempts |
+| `DELIVERY_RETRY_BASE_MS`      | Workers                                      | `5000`             |
+| `DELIVERY_RETRY_MAX_MS`       | Workers                                      | `60000`            |
+| `DELIVERY_RETRY_JITTER_RATIO` | Workers                                      | `0.2`              |
+| `WORKER_CONCURRENCY`          | Workers                                      | `3`                |
+| `WORKER_CLAIM_LEASE_MS`       | Workers                                      | `60000`            |
+| `OUTBOX_LEASE_MS`             | Publishers                                   | `60000`            |
+| `OUTBOX_POLL_MS`              | Publishers                                   | `500`              |
+
+Each Node process has a maximum pool of 10 database connections. Account for API,
+publisher, worker, migration and readiness connections before adding replicas.
+
+### Per-service variable checklist
+
+Enter these values in the dashboard, replacing angle-bracket placeholders with
+real staging values. The blocks are variable lists, not shell commands or files
+to commit. Service names in `${{...}}` references are case-sensitive.
+
+First add these common variables to **web, API, publisher and worker only**:
+
+```dotenv
+NODE_ENV=production
+HOST=::
+PORT=8080
+```
+
+Then add the service-specific variables below. The image already defaults to
+production/dual-stack binding; entering them explicitly makes the dashboard
+configuration visible. Do not apply the Node port to PostgreSQL or Kafka.
+
+**Web** (all values except `VITE_API_BASE_URL` are runtime settings):
+
+```dotenv
+RAILWAY_DOCKERFILE_PATH=infra/railway/Dockerfile.web
+API_UPSTREAM_URL=http://${{api.RAILWAY_PRIVATE_DOMAIN}}:${{api.PORT}}
+STAGING_ACCESS_USERNAME=<reviewer-username>
+STAGING_ACCESS_PASSWORD=<separate-random-secret-at-least-24-characters>
+VITE_API_BASE_URL=
+```
+
+Leaving `VITE_API_BASE_URL` unset also selects same-origin `/api`. Do not set it
+to the internal API address. It is the only application build argument declared
+by the frontend Dockerfile; the gate password and upstream URL stay server-side.
+
+**API** (Kafka variables support the separate topic-initialization command):
+
+```dotenv
+RAILWAY_DOCKERFILE_PATH=infra/railway/Dockerfile.api
+DATABASE_URL=${{postgres.DATABASE_URL}}
+APP_ORIGIN=https://<public-web-domain>
+ADMIN_PASSWORD_HASH=<generated-staging-scrypt-hash>
+KAFKA_BROKERS=${{kafka.RAILWAY_PRIVATE_DOMAIN}}:9092
+KAFKA_TOPIC=notifyflow.notification-delivery.v1
+KAFKA_DEAD_LETTER_TOPIC=notifyflow.notification-delivery.v1.dead-letter
+DELIVERY_MAX_ATTEMPTS=3
+```
+
+**Publisher**:
+
+```dotenv
+RAILWAY_DOCKERFILE_PATH=infra/railway/Dockerfile.api
+DATABASE_URL=${{postgres.DATABASE_URL}}
+KAFKA_BROKERS=${{kafka.RAILWAY_PRIVATE_DOMAIN}}:9092
+KAFKA_TOPIC=notifyflow.notification-delivery.v1
+KAFKA_DEAD_LETTER_TOPIC=notifyflow.notification-delivery.v1.dead-letter
+PROCESS_HEALTH_ENABLED=true
+```
+
+**Worker**:
+
+```dotenv
+RAILWAY_DOCKERFILE_PATH=infra/railway/Dockerfile.api
+DATABASE_URL=${{postgres.DATABASE_URL}}
+KAFKA_BROKERS=${{kafka.RAILWAY_PRIVATE_DOMAIN}}:9092
+KAFKA_TOPIC=notifyflow.notification-delivery.v1
+KAFKA_DEAD_LETTER_TOPIC=notifyflow.notification-delivery.v1.dead-letter
+KAFKA_GROUP_ID=notifyflow-staging-delivery-v1
+PROCESS_HEALTH_ENABLED=true
+RESEND_API_KEY=<dedicated-staging-provider-key>
+EMAIL_FROM=<authorized-staging-sender>
+```
+
+Keep retry/lease/concurrency values at the defaults above unless reviewing a
+specific change; all workers must use compatible settings. The API captures
+`DELIVERY_MAX_ATTEMPTS` per notification. No Resend key belongs on web, API,
+publisher, PostgreSQL or Kafka.
+
+**Kafka** (no Node `PORT` or HTTP healthcheck):
+
+```dotenv
+RAILWAY_DOCKERFILE_PATH=infra/railway/Dockerfile.kafka
+CLUSTER_ID=<generate-once-and-retain-with-the-volume>
+KAFKA_PRIVATE_HOST=${{kafka.RAILWAY_PRIVATE_DOMAIN}}
+KAFKA_HEAP_OPTS=-Xms256m -Xmx512m
+```
+
+Create the Kafka volume at `/var/lib/kafka/data` in the dashboard. Railway must
+supply its actual volume-mount metadata; do not fake `RAILWAY_VOLUME_MOUNT_PATH`
+to bypass the startup guard. The Kafka section below explains identity, listeners
+and restart behavior.
+
+**PostgreSQL**: retain the template-generated credentials and private
+`DATABASE_URL`; do not paste a development database URL. Verify PostgreSQL 17 and
+persistent `PGDATA`, keep public access disabled, and enable backups before data
+is created. The other services reference its private URL rather than copying
+the password into their own source files.
+
+### Dashboard networking checklist
+
+| Service     | Listener used in staging                                     | Networking setting                                                 |
+| ----------- | ------------------------------------------------------------ | ------------------------------------------------------------------ |
+| `web`       | HTTP `8080` behind Railway HTTPS                             | Generate/attach the single public HTTPS domain, target port `8080` |
+| `api`       | Private HTTP `8080`                                          | No public domain or TCP proxy                                      |
+| `publisher` | Private health HTTP `8080`; outbound PostgreSQL/Kafka        | No public domain or TCP proxy                                      |
+| `worker`    | Private health HTTP `8080`; outbound PostgreSQL/Kafka/Resend | No public domain or TCP proxy                                      |
+| `postgres`  | Private TCP `5432`                                           | No public access/TCP proxy; use private `DATABASE_URL`             |
+| `kafka`     | Private broker TCP `9092`, controller TCP `9093`             | No public domain or TCP proxy                                      |
+
+Keep all services in the same staging environment/region and disable service
+sleeping for this initial setup. Private HTTP health listeners do not require
+public domains. Confirm the private domains shown in the dashboard match the
+references above before authorizing deployment.
+
+## Administrator, browser gate and CSRF
+
+Generate a distinct staging administrator locally without replacing local
+credentials or writing an environment file:
+
+```powershell
+npm.cmd run admin:setup -- --print-hash
+```
+
+This prints a new password and hash once; save them securely and put only the
+hash into the API's `ADMIN_PASSWORD_HASH` Railway variable. Do not paste either
+into Git, screenshots or issue comments. Generate a different random secret for
+`STAGING_ACCESS_PASSWORD` using a password manager. Use the public HTTPS web
+origin in `APP_ORIGIN`, never the internal API hostname.
+
+Production `web` refuses to start without staging gate credentials. The browser
+first answers an HTTP Basic challenge, then signs into the existing admin UI.
+Basic credentials are stripped before proxying; the API still validates its own
+password, expiring HttpOnly/Secure/SameSite=Strict cookie, exact Origin and CSRF
+token. Cookies retain `/api` scope. No permissive CORS or `trust proxy=true` was
+added; spoofed forwarding headers are discarded. The API's in-memory login
+limiter sees the gateway's address, so its budget is shared by staging reviewers.
+
+Only `/health` bypasses the web gate anonymously. Versioned `/api/v1` endpoints
+also accept organization Bearer authentication for external API clients; the
+backend still validates keys, tenant boundaries and administrator-only routes.
+Bearer authentication cannot bypass the gate for the UI or `/api/admin` routes.
+There is no Basic credential logout control; use a separate browser
+profile and close it when done. Admin Sign out still invalidates the app session.
+The staging gate is a shared reviewer restriction, not per-user identity/RBAC.
+
+## PostgreSQL and safe migrations
+
+Create an isolated PostgreSQL 17 service, verify its major version **before**
+creating data, attach/retain its data volume, and configure backups. If the
+Railway template offers a newer default image, select a supported PostgreSQL 17
+image/template first. Never change an existing volume's PostgreSQL major version
+by swapping an image tag. Use the private `DATABASE_URL` provided by the service;
+the existing Prisma adapter accepts it directly. Do not disable certificate
+verification to work around connection errors. See
+[Railway PostgreSQL](https://docs.railway.com/databases/postgresql).
+
+Set `npm run db:deploy` only in the **API service's dashboard Pre-deploy Command**.
+Without this manual setting no migration runs automatically. The command applies the
+checked-in migrations with `prisma migrate deploy`; no migration generation,
+reset, seed or truncation occurs. Publisher and worker never run migrations.
+Railway pre-deploy commands have private networking but do not mount service
+volumes; the CLI therefore changes PostgreSQL through its network connection,
+not a local filesystem. A nonzero migration exit prevents the new API deployment.
+Set the API's pre-deploy timeout to 300 seconds manually. See
+[pre-deploy commands](https://docs.railway.com/deployments/pre-deploy-command).
+
+For every release: review SQL, take/verify a staging backup, serialize migrations,
+and check compatibility with the old running processes. Pre-deploy does **not**
+stop existing API/publisher/worker processes. Quiesce them before incompatible
+schema or event changes. This stage adds no database migration of its own.
+Do not run a Railway private URL from a laptop or during `docker build`; run
+maintenance commands in an attached Railway service shell when authorized.
+
+## Kafka KRaft and persistence
+
+The prepared `Dockerfile.kafka` wraps the existing `apache/kafka:3.9.1` image.
+It remains a **single combined broker/controller**, node 1, with no ZooKeeper.
+It is suitable for staging exercises, not HA. Do not add replicas to this service.
+
+Set these Kafka service variables manually:
+
+| Variable             | Value                                                                                                                                 |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `CLUSTER_ID`         | Generate once using `docker run --rm --entrypoint /opt/kafka/bin/kafka-storage.sh apache/kafka:3.9.1 random-uuid`; retain with volume |
+| `KAFKA_PRIVATE_HOST` | `${{kafka.RAILWAY_PRIVATE_DOMAIN}}` (or omit to use its own `RAILWAY_PRIVATE_DOMAIN`)                                                 |
+| `KAFKA_HEAP_OPTS`    | Optional; defaults `-Xms256m -Xmx512m`                                                                                                |
+
+Attach a volume at **`/var/lib/kafka/data`**, before the first start. Use this exact
+path: the base image declares a data volume there, so mounting only its parent
+can leave the actual logs on anonymous storage. The wrapper stores
+both logs and KRaft metadata in `/var/lib/kafka/data`, creates a writable data
+directory, then drops root privileges before running Kafka. It checks stored
+cluster/node identity on restart and refuses a mismatch. It never deletes or
+reformats existing data to resolve identity or corruption errors; a nonempty
+data directory without identity metadata also fails closed. In Railway,
+the wrapper fails if its private hostname or expected volume mount is missing.
+
+The image uses `tini` as PID 1 to forward termination signals and reap exited
+child processes. Kafka itself runs as `appuser` after volume permissions are set.
+
+The wrapper sets broker `BROKER://[::]:9092` and controller
+`CONTROLLER://[::]:9093` listeners. Broker metadata advertises
+`BROKER://<private-host>:9092`, and the static KRaft voter is
+`1@<private-host>:9093`. Kafka clients reconnect to **advertised** addresses after
+bootstrap; `localhost`, a public domain, or a host-only Docker port would break
+the handoff. Do not rename the broker's private host casually; retain/update
+both its advertised address and controller voter configuration together.
+
+Topic creation is explicit: six partitions, replication factor one, seven-day
+retention for delivery and dead-letter topics. Automatic topic creation is off.
+The broker additionally caps retained bytes at 512 MiB **per partition**, with
+128 MiB log segments; this is not a global disk quota. Provision storage with
+headroom for all partitions, internal topics, indices and retention cleanup.
+For planning, 10 GiB is an initial estimate, not a measured capacity guarantee.
+Allow JVM/native/page-cache memory beyond the 512 MiB heap; monitor actual use.
+
+Set Kafka's dashboard **On Failure** policy (ten restart attempts) and a
+60-second SIGTERM grace period; alert if that budget is exhausted. An optional
+`ALWAYS` policy requires a plan that permits it and a reviewed dashboard change.
+Volume-backed broker redeploys have downtime.
+Keep its volume, identity, offsets and consumer group stable across restarts.
+Docker HEALTHCHECK runs the broker CLI locally, but **Railway's deployment
+healthcheck is HTTP and does not use this Docker probe**. Check broker logs and
+run its CLI, then gate publisher/worker startup using their `/ready` endpoints.
+
+Kafka's PLAINTEXT protocol is confined to the encrypted Railway private network.
+This trusts services inside that environment; no SASL/ACL system was added.
+Never expose ports 9092 or 9093 publicly. A future trust-boundary expansion needs
+broker authentication/TLS review. See [Apache Kafka 3.9 KRaft quick start](https://kafka.apache.org/39/getting-started/quickstart/),
+[official image configuration](https://github.com/apache/kafka/tree/3.9.1/docker),
+[Railway volumes](https://docs.railway.com/volumes/reference), and
+[restart policy](https://docs.railway.com/deployments/restart-policy).
+
+## Deployment order (manual, when authorized)
+
+1. Prepare the staging environment and six services in the dashboard. For each
+   repository-backed service, select the same repository/ref, Root Directory `/`
+   and the exact `RAILWAY_DOCKERFILE_PATH` value. Enter the start, pre-deploy,
+   healthcheck, restart and teardown settings from this guide; leave legacy Config
+   File Path unset. Keep automatic deployments disabled while reviewing settings.
+   Use separate staging secrets and data. Do not apply/deploy staged changes yet.
+2. Deploy PostgreSQL and Kafka first. Confirm PostgreSQL 17, volume mounts, broker
+   identity, private DNS and no public database/broker TCP proxies.
+3. Reserve/generate the web HTTPS domain. Set that exact origin on the API and
+   configure the web upstream reference to the private API port.
+4. When deployment is authorized, deploy the API. Its explicitly configured
+   pre-deploy step applies migrations; `/ready` validates a
+   required migrated table/columns. Verify the migration result before continuing.
+5. In the running API service shell, execute `node apps/api/dist/setup-kafka.js`
+   from `/app` (or `npm run kafka:topics:production`). This uses the private broker
+   and creates both topics. This command is idempotent; do not run it during builds.
+6. Deploy the publisher and worker, with `PROCESS_HEALTH_ENABLED=true`. Wait for
+   both private `/ready` probes to pass. Worker readiness also requires joining
+   the consumer group and recent heartbeats.
+7. Deploy `web` and connect its HTTPS domain. Verify the gate and admin login,
+   then run the staging acceptance checks below.
+
+The Dockerfiles do not create services, reference variables, public domains,
+healthcheck settings or volumes in Railway. Those dashboard settings must be
+entered before deploying; the unused JSON files will not supply them. A missing
+variable, wrong PostgreSQL major version,
+unavailable private network, insufficient plan/volume capacity, unverified Resend
+sender or missing topics remains a deployment prerequisite, not a reason to
+weaken validation or expose infrastructure publicly.
+
+## Health and testing
+
+| Service    | Liveness                         | Dashboard Healthcheck Path / readiness                                                                                        |
+| ---------- | -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| Web        | `/health`, no gate               | Set `/health`, timeout 120 s, `PORT=8080`; bundle must exist before startup                                                   |
+| API        | `/health`, no DB dependency      | Set `/ready`, timeout 120 s, `PORT=8080`; migrated PostgreSQL schema reachable                                                |
+| Publisher  | Private `/health` when enabled   | Set `/ready`, timeout 120 s, `PORT=8080`, `PROCESS_HEALTH_ENABLED=true`; PostgreSQL and both topic leaders                    |
+| Worker     | Private `/health` when enabled   | Set `/ready`, timeout 120 s, `PORT=8080`, `PROCESS_HEALTH_ENABLED=true`; same dependencies plus consumer membership/heartbeat |
+| PostgreSQL | Native `pg_isready` command      | Leave HTTP path unset; run `pg_isready -h 127.0.0.1 -p 5432` inside the database service before API migrations                |
+| Kafka      | Docker's native broker CLI probe | Leave HTTP path unset; verify native broker readiness, then publisher/worker `/ready`                                         |
+
+Readiness errors return only service/status, never credentials, SQL or broker
+errors. Dependency probes are coalesced and HTTP responses have an eight-second
+deadline. Readiness is an availability check, not proof of outbox progress,
+provider delivery or an empty backlog. API readiness intentionally stays healthy
+during Kafka outages so it can retain accepted work. Railway checks readiness at
+deployment startup, not continuously; arrange monitoring separately. See
+[Railway healthchecks](https://docs.railway.com/deployments/healthchecks).
+
+Run locally before releasing:
+
+```powershell
+npm.cmd ci
+npm.cmd run typecheck
+npm.cmd run lint
+npm.cmd run build
+npm.cmd test
+npm.cmd run kafka:test:up
+npm.cmd run test:integration
+npm.cmd run test:kafka
+npm.cmd run test:e2e
+docker build -f infra/railway/Dockerfile.api -t notifyflow-api:staging-check .
+docker build -f infra/railway/Dockerfile.web -t notifyflow-web:staging-check .
+docker build -f infra/railway/Dockerfile.kafka -t notifyflow-kafka:staging-check .
+```
+
+Automated suites use isolated PostgreSQL/Kafka and mocks. The new frontend server
+tests cover gate restrictions, SPA routes, private API proxying, header/cookie
+preservation, Bearer handling and safe upstream failures. Existing retry,
+dead-letter, idempotency, tenant and UNKNOWN tests remain in place.
+
+After an authorized staging deployment, verify:
+
+1. `/health` on the public web origin responds, while `/` without reviewer
+   credentials challenges. API, worker, publisher, Kafka and PostgreSQL have no
+   public domain/TCP proxy.
+2. Sign in through HTTPS. Inspect the session cookie for HttpOnly, Secure,
+   SameSite=Strict and `/api` scope. Wrong Origin or missing CSRF must return 403.
+3. Create a synthetic organization/template/API key; check tenant isolation and
+   key revocation. Keep raw keys only in a password manager/test client.
+4. With an explicitly authorized staging Resend recipient, submit one email and
+   verify HTTP 202, history, attempt tracking and eventual provider acceptance.
+   Automated tests do not send this email; Resend SENT is not inbox confirmation.
+5. Stop the worker, submit a notification and verify PENDING; restart it and
+   verify processing. Stop Kafka, submit work, restart Kafka and verify outbox
+   publication. Restart the broker again and verify the topics/offsets persist.
+6. Use the **local mock suites**, not real provider traffic, to verify 429/503
+   retries, exhaustion/dead letters, uncertain outcomes and crash boundaries.
+   Do not add failure-injection switches to the production worker.
+
+## Rollback and limits
+
+Record image/revision IDs and a backup before each deployment. Stop new writes
+and drain/pause workers/publisher for an incompatible release. Roll back the
+web/API/publisher/worker to the last **schema- and event-compatible** revision as
+a coordinated release, retaining PostgreSQL/Kafka volumes, cluster ID and group.
+Redeploying old code does not undo a migration. Prefer an additive corrective
+migration; restore a backup only through an explicit recovery plan that reconciles
+accepted notifications, outbox events, Kafka offsets and provider results. Never
+run `prisma migrate reset`, drop tables or recreate volumes as a rollback shortcut.
+
+The first staging deployment has no earlier staging release to restore. Pause
+affected services and fix forward if necessary; a local-only revision without
+the production entrypoints/private-network bind is not a valid staging rollback.
+
+This preparation adds no migration, changes no delivery state, and retains the
+existing three-attempt backoff, transactional outbox, dead-letter publication and
+conservative UNKNOWN behavior. Broker/publisher retries can duplicate events;
+there is no exactly-once external email guarantee. A crash after the invocation
+marker remains UNKNOWN and must not be automatically resent.
+
+Single-node PostgreSQL/Kafka and one-region application deployment have no HA
+guarantee. Kafka 3.9.1 is retained for compatibility, not declared a current
+security-hardened release. Image patch/digest reviews, backups/restore drills,
+retention/lag monitoring, continuous health monitoring, global provider rate
+limiting, per-user identity and safe dead-letter reconciliation remain future
+work. A published event can expire from Kafka before a long-disabled worker
+consumes it; monitor lag versus retention. Health checks do not prove capacity.
+
+## Dashboard documentation review (2026-10-21)
+
+This follow-up changes only this guide. Application code, Dockerfiles and the
+existing unused JSON references remain unchanged. Railway's current official
+documentation confirms dashboard selection through `RAILWAY_DOCKERFILE_PATH`;
+the settings above do not require Config as Code or Infrastructure as Code.
+
+Validation performed for this review:
+
+| Check                                                                                                         | Actual result                                                                     |
+| ------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| API image built with `-f infra/railway/Dockerfile.api` and repository-root context                            | Passed; includes Prisma generation and TypeScript compilation                     |
+| Web image built with `-f infra/railway/Dockerfile.web` and repository-root context                            | Passed; includes TypeScript checks, Vite bundle and production server compilation |
+| Kafka image built with `-f infra/railway/Dockerfile.kafka` and repository-root context                        | Passed                                                                            |
+| Documented Dockerfile paths, compiled entrypoints, npm commands and required variables checked against source | Passed                                                                            |
+| Guide formatting and repository whitespace checks                                                             | Passed                                                                            |
+
+These are local builds and documentation checks, not a Railway deployment test.
+No application containers were started for this review, no databases were
+modified, and no cloud resources were configured. The earlier automated test
+results below are retained as historical evidence; those suites were not rerun
+for this documentation-only change. Actual dashboard configuration, private DNS,
+volume attachment and edge routing still need verification during an authorized
+staging deployment.
+
+## Application preparation validation (2026-10-21; preceding this documentation review)
+
+| Check                                                           | Actual result                                     |
+| --------------------------------------------------------------- | ------------------------------------------------- |
+| API unit/HTTP tests                                             | 128 passed                                        |
+| React, API-client configuration and production web-server tests | 16 passed                                         |
+| Isolated PostgreSQL integration tests                           | 47 passed                                         |
+| Real-Kafka regression tests                                     | 8 passed                                          |
+| Chromium workflow                                               | 1 passed                                          |
+| Type checking, ESLint, API/web production builds                | Passed                                            |
+| API, web and Kafka Docker image builds                          | Passed                                            |
+| Production npm dependency audit                                 | Zero known advisories reported at validation time |
+
+The 200 automated tests used mock providers. The Kafka suite ran in a temporary
+Linux Node 24 container against isolated test resources; the other suites ran
+locally. An additional six-container local image check applied all five existing
+migrations to a fresh test database and initialized both topics using only the
+pruned production API image. No new migration was added and no development data
+was reset.
+
+The image check exercised frontend gate/SPA routing, existing admin login,
+Secure/HttpOnly/SameSite cookies, wrong-Origin and invalid-CSRF rejection, API
+keys, statistics, HTTP 202 acceptance, outbox publication, worker consumption and
+persisted attempt results. It intentionally supplied **no Resend credential**;
+delivery therefore ended in the existing PROVIDER_NOT_CONFIGURED failure path
+without any external email request. Successful/transient/uncertain provider
+outcomes were verified by the mock regression suites.
+
+Storage testing caught the base image's nested-volume behavior and prompted the
+exact `/var/lib/kafka/data` mount. A `tini` init was added after Docker reported a
+zombie process during the initial shutdown test. The corrected image stopped,
+recreated against the named data volume, retained both topics and consumer state,
+and processed work accepted while the broker/worker were stopped. Read-only
+identity mismatch, missing-metadata and missing-Railway-volume checks all produced
+the expected specific startup rejection.
+
+The local environment emitted clock/timer warnings and experienced large process
+pauses. A recovery polling check initially exceeded its deadline; a subsequent
+check confirmed the persisted result and healthy dependencies. These functional
+checks are not latency or capacity measurements. Synchronize host/container time
+before interpreting timing or running load tests.
+
+No Railway service, domain, volume, database or secret was created. Railway
+private DNS, edge HTTPS and the actual provider sender must still be verified in
+the eventual authorized staging environment. Windows CRLF checkout warnings are
+handled separately from Git's normalized LF content; unrelated files are not
+reformatted as part of this work.
+
+The temporary local validation containers, named/anonymous test data volumes and
+network were removed. Test Kafka was returned to its prior stopped state;
+development PostgreSQL and Kafka remain running and healthy. Built image tags
+and ignored diagnostic files remain local for review. No source files were
+staged, committed or pushed.

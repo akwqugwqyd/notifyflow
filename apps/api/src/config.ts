@@ -6,7 +6,10 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env) {
     throw new Error('PORT must be an integer between 1 and 65535');
   }
 
-  return { port };
+  const host = env.HOST ?? (env.NODE_ENV === 'production' ? '::' : '127.0.0.1');
+  if (!['127.0.0.1', 'localhost', '0.0.0.0', '::', '::1'].includes(host))
+    throw new Error('HOST must be a supported bind address');
+  return { port, host };
 }
 
 export function readDatabaseUrl(env: NodeJS.ProcessEnv = process.env): string {

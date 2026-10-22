@@ -151,6 +151,7 @@ vite.config.ts.timestamp-*
 
 # Prisma Client is generated from the checked-in schema.
 apps/api/src/generated/
+apps/web/dist-server/
 
 # Browser test output can contain cookies, request headers, and screenshots.
 playwright-report/

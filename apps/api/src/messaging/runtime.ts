@@ -64,6 +64,24 @@ export async function startDeliveryWorker(
     heartbeatInterval: 3_000,
     allowAutoTopicCreation: false,
   });
+  let joined = false;
+  let lastHeartbeat = 0;
+  consumer.on(consumer.events.GROUP_JOIN, () => {
+    joined = true;
+    lastHeartbeat = Date.now();
+  });
+  consumer.on(consumer.events.HEARTBEAT, () => {
+    lastHeartbeat = Date.now();
+  });
+  consumer.on(consumer.events.REBALANCING, () => {
+    joined = false;
+  });
+  consumer.on(consumer.events.DISCONNECT, () => {
+    joined = false;
+  });
+  consumer.on(consumer.events.STOP, () => {
+    joined = false;
+  });
   let fail!: (error: Error) => void;
   const failure = new Promise<never>((_resolve, reject) => {
     fail = reject;
@@ -72,6 +90,7 @@ export async function startDeliveryWorker(
   // are reconnected by KafkaJS; do not leave a dead consumer silently running.
   void failure.catch(() => undefined);
   consumer.on(consumer.events.CRASH, ({ payload }) => {
+    joined = false;
     console.error('Kafka consumer stopped', { restarting: payload.restart });
     if (!payload.restart && !signal.aborted)
       fail(new Error('Kafka consumer requires restart'));
@@ -152,6 +171,10 @@ export async function startDeliveryWorker(
       await recovery;
       await consumer.disconnect();
     },
-    { failure },
+    {
+      failure,
+      isReady: () =>
+        joined && !signal.aborted && Date.now() - lastHeartbeat < 30_000,
+    },
   );
 }

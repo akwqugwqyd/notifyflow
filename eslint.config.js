@@ -8,6 +8,7 @@ export default defineConfig(
   {
     ignores: [
       '**/dist/**',
+      '**/dist-server/**',
       '**/coverage/**',
       '.cache/**',
       '**/src/generated/**',

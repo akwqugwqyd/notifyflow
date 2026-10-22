@@ -1,0 +1,16 @@
+{
+  "compilerOptions": {
+    "target": "ES2023",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "esModuleInterop": true,
+    "verbatimModuleSyntax": true,
+    "rootDir": "server",
+    "outDir": "dist-server",
+    "noEmitOnError": true,
+    "types": ["node"]
+  },
+  "include": ["server/**/*.ts"]
+}
