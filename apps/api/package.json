@@ -16,6 +16,7 @@
     "dev:worker": "tsx --env-file-if-exists=.env src/worker.ts",
     "start:publisher": "node --env-file-if-exists=.env dist/publisher.js",
     "start:worker": "node --env-file-if-exists=.env dist/worker.js",
+    "start:delivery": "node --env-file-if-exists=.env dist/delivery-runtime.js",
     "kafka:topics": "tsx --env-file-if-exists=.env src/setup-kafka.ts",
     "kafka:topics:production": "node dist/setup-kafka.js",
     "test:kafka": "npm run db:generate && tsx --env-file-if-exists=.env.test scripts/test-database.ts --kafka",

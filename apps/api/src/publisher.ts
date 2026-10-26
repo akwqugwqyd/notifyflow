@@ -11,12 +11,18 @@ const stop = new AbortController();
 const config = readMessagingConfig();
 let health: Awaited<ReturnType<typeof startProcessHealth>>;
 const shutdown = () => {
+  if (stop.signal.aborted) return;
   stop.abort();
   health?.close();
   setTimeout(() => process.exit(1), 30_000).unref();
 };
 process.once('SIGINT', shutdown);
 process.once('SIGTERM', shutdown);
+// With an IPC parent, stop if the supervisor disappears. The channel itself
+// must not keep an otherwise finished publisher alive.
+process.once('disconnect', shutdown);
+process.channel?.unref();
+if (process.send && !process.connected) shutdown();
 try {
   health = await startProcessHealth('notifyflow-publisher', async () => {
     if (stop.signal.aborted) throw new Error('Publisher stopping');

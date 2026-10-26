@@ -15,20 +15,20 @@ file-based overrides cannot silently replace the values entered there.
 
 ## Services and network boundary
 
-Create **six services in one staging environment and region** with these names:
+Create **five services in one staging environment and region** with these names:
 
-| Service     | Dockerfile path, relative to repository root | Public access      | Persistent volume                   |
-| ----------- | -------------------------------------------- | ------------------ | ----------------------------------- |
-| `web`       | `infra/railway/Dockerfile.web`               | One HTTPS domain   | None                                |
-| `api`       | `infra/railway/Dockerfile.api`               | None               | None                                |
-| `publisher` | `infra/railway/Dockerfile.api`               | None               | None                                |
-| `worker`    | `infra/railway/Dockerfile.api`               | None               | None                                |
-| `postgres`  | None; Railway PostgreSQL **17** template     | None; no TCP proxy | Template's PostgreSQL 17 data mount |
-| `kafka`     | `infra/railway/Dockerfile.kafka`             | None; no TCP proxy | `/var/lib/kafka/data`               |
+| Service            | Dockerfile path, relative to repository root | Public access      | Persistent volume                   |
+| ------------------ | -------------------------------------------- | ------------------ | ----------------------------------- |
+| `web`              | `infra/railway/Dockerfile.web`               | One HTTPS domain   | None                                |
+| `api`              | `infra/railway/Dockerfile.api`               | None               | None                                |
+| `delivery-runtime` | `infra/railway/Dockerfile.api`               | None               | None                                |
+| `postgres`         | None; Railway PostgreSQL **17** template     | None; no TCP proxy | Template's PostgreSQL 17 data mount |
+| `kafka`            | `infra/railway/Dockerfile.kafka`             | None; no TCP proxy | `/var/lib/kafka/data`               |
 
 The API, publisher and worker share one codebase, schema and release contract.
-They are separate processes of the existing modular monolith. Each Railway
-application service builds from the whole monorepo, with its own start command.
+The `delivery-runtime` service runs a supervisor plus the existing publisher and
+worker as separate Node processes in one container. Their business logic remains
+separate. Each application service builds from the whole monorepo.
 
 ```mermaid
 flowchart LR
@@ -36,17 +36,21 @@ flowchart LR
   Client[Organization API client] -->|HTTPS + Bearer key| Web
   Web -->|private HTTP| API[api]
   API --> PG[(postgres: PostgreSQL 17)]
-  Publisher[publisher] --> PG
+  subgraph Runtime[delivery-runtime service]
+    Supervisor[Supervisor] -. supervises .-> Publisher[Publisher process]
+    Supervisor -. supervises .-> Worker[Worker process]
+  end
+  Publisher --> PG
   Publisher --> Kafka[(kafka: delivery + dead-letter topics)]
-  Kafka --> Worker[worker]
+  Kafka --> Worker
   Worker --> PG
   Worker -->|HTTPS| Resend[Resend]
 ```
 
 Only `web` needs a public domain. Its server forwards `/api` to the configured
 API origin over Railway's private network. The browser never receives a private
-DNS name. Do not add a domain or TCP proxy to the other five services. Disable
-serverless/sleeping for the API, publisher, worker and infrastructure; queued
+DNS name. Do not add a domain or TCP proxy to the other four services. Disable
+serverless/sleeping for the API, delivery runtime and infrastructure; queued
 delivery needs running processes. Start with one replica of each service.
 
 Railway internal DNS is environment-scoped. New environments support IPv4/IPv6;
@@ -57,7 +61,7 @@ builds must not connect to PostgreSQL or Kafka. See
 
 ## Dashboard build and process settings
 
-For each of the five repository-backed services:
+For each of the four repository-backed services:
 
 1. Open the service's **Settings** and connect the same repository and reviewed
    branch/ref. Keep automatic deployments disabled while preparing the service.
@@ -76,24 +80,24 @@ For each of the five repository-backed services:
 5. Enter the following **Deploy** settings manually. All command paths start in
    the image's `/app` working directory, not in an individual workspace.
 
-| Service     | Custom Start Command                   | Healthcheck Path            | Pre-deploy Command  |
-| ----------- | -------------------------------------- | --------------------------- | ------------------- |
-| `web`       | `node apps/web/dist-server/index.js`   | `/health`                   | Empty               |
-| `api`       | `node apps/api/dist/server.js`         | `/ready`                    | `npm run db:deploy` |
-| `publisher` | `node apps/api/dist/publisher.js`      | `/ready`                    | Empty               |
-| `worker`    | `node apps/api/dist/worker.js`         | `/ready`                    | Empty               |
-| `kafka`     | **Empty; retain the image ENTRYPOINT** | **Empty; no HTTP endpoint** | Empty               |
+| Service            | Custom Start Command                     | Healthcheck Path            | Pre-deploy Command  |
+| ------------------ | ---------------------------------------- | --------------------------- | ------------------- |
+| `web`              | `node apps/web/dist-server/index.js`     | `/health`                   | Empty               |
+| `api`              | `node apps/api/dist/server.js`           | `/ready`                    | `npm run db:deploy` |
+| `delivery-runtime` | `node apps/api/dist/delivery-runtime.js` | `/ready`                    | Empty               |
+| `kafka`            | **Empty; retain the image ENTRYPOINT**   | **Empty; no HTTP endpoint** | Empty               |
 
-Set **Healthcheck Timeout = 120 seconds** on the four Node services, with
+Set **Healthcheck Timeout = 120 seconds** on the three Node services, with
 `PORT=8080`. On the API, enter its pre-deploy command first, then set the displayed
 **Pre-deploy Timeout = 300 seconds**. Do not run migrations on the other services.
 
-For the five repository-backed services, set **Restart Policy = On Failure** and
-**Max Retries = 10**, with one replica. Set **Draining Time = 35 seconds** for the
-four Node services and **60 seconds** for Kafka; use **Overlap Time = 0 seconds**
+For the four repository-backed services, set **Restart Policy = On Failure** and
+**Max Retries = 10**, with one replica. Set **Draining Time = 35 seconds** for web
+and API, **45 seconds** for delivery-runtime and **60 seconds** for Kafka;
+use **Overlap Time = 0 seconds**
 for this initial staging setup. These are dashboard settings, not values loaded
 from the unused JSON files. If teardown controls are not displayed, the documented
-equivalents are `RAILWAY_DEPLOYMENT_DRAINING_SECONDS` (`35` or `60`) and
+equivalents are `RAILWAY_DEPLOYMENT_DRAINING_SECONDS` (`35`, `45` or `60`) and
 `RAILWAY_DEPLOYMENT_OVERLAP_SECONDS=0` in that service's Variables tab. See
 [deployment teardown](https://docs.railway.com/deployments/deployment-teardown).
 
@@ -105,15 +109,14 @@ port or migration settings onto it.
 
 Equivalent local workspace commands, for reference:
 
-| Role      | Equivalent workspace build after `npm ci --include=dev` | Production start from repository/image root |
-| --------- | ------------------------------------------------------- | ------------------------------------------- |
-| Frontend  | `npm run build --workspace=@notifyflow/web`             | `node apps/web/dist-server/index.js`        |
-| API       | `npm run build --workspace=@notifyflow/api`             | `node apps/api/dist/server.js`              |
-| Publisher | Same API build                                          | `node apps/api/dist/publisher.js`           |
-| Worker    | Same API build                                          | `node apps/api/dist/worker.js`              |
+| Role             | Equivalent workspace build after `npm ci --include=dev` | Production start from repository/image root |
+| ---------------- | ------------------------------------------------------- | ------------------------------------------- |
+| Frontend         | `npm run build --workspace=@notifyflow/web`             | `node apps/web/dist-server/index.js`        |
+| API              | `npm run build --workspace=@notifyflow/api`             | `node apps/api/dist/server.js`              |
+| Delivery runtime | Same API build                                          | `node apps/api/dist/delivery-runtime.js`    |
 
-The Dockerfiles are independent of the legacy JSON files: API, publisher and
-worker use `Dockerfile.api`; frontend uses `Dockerfile.web`; Kafka uses
+The Dockerfiles are independent of the legacy JSON files: API and delivery-runtime
+use `Dockerfile.api`; frontend uses `Dockerfile.web`; Kafka uses
 `Dockerfile.kafka`. Runtime Node processes run as the unprivileged `node` user and
 receive SIGTERM directly. TypeScript, Vite and `tsx` are build/development tools;
 production uses compiled JavaScript. Prisma CLI is retained as a production
@@ -126,6 +129,49 @@ the public `VITE_API_BASE_URL`. See
 [Dockerfile selection](https://docs.railway.com/builds/dockerfiles) and
 [shared monorepos](https://docs.railway.com/deployments/monorepo).
 
+### Delivery supervisor lifecycle
+
+The exact Railway Custom Start Command for `delivery-runtime` is:
+
+```text
+node apps/api/dist/delivery-runtime.js
+```
+
+Run this command directly so the supervisor receives Railway's signals. Do not
+use shell backgrounding (`publisher & worker`) or start another worker manually
+inside the container. For a local build, the equivalent root command is
+`npm run start:delivery`; it retains the API workspace's local `.env` behavior.
+The existing standalone publisher/worker commands remain available for local
+development and troubleshooting.
+
+The supervisor launches the compiled `publisher.js` and `worker.js` with inherited
+stdout/stderr and an IPC lifetime connection. SIGTERM/SIGINT is forwarded to both.
+Children keep their existing 30-second drain deadlines; the supervisor allows
+35 seconds, then kills remaining children and exits 1. Railway's 45-second
+draining setting must exceed that deadline. A clean requested shutdown exits 0.
+Any unexpected child exit, including exit code 0, startup error or IPC disconnect
+stops the other child and exits 1. The supervisor does not restart children
+individually: Railway's **On Failure** policy restarts the complete service.
+Each child also starts shutdown if its supervising parent disappears.
+
+The supervisor's health listener binds `HOST`/`PORT` (staging `::`/`8080`). It
+assigns publisher health to `127.0.0.1:8081` and worker health to
+`127.0.0.1:8082`, enabling both child probes itself. Reserve these ports; do not
+set the supervisor's `PORT` to 8081 or 8082 and do not expose them. `/ready`
+requires both children alive and both child `/ready` probes successful. This
+retains database/schema checks, Kafka topic leaders and worker membership and
+heartbeat checks. Child HTTP probes have seven-second deadlines; the aggregate
+handler retains the eight-second response deadline and probe coalescing.
+Shutdown closes the health listener and cancels in-flight child probes.
+
+One service still contains two database pools (up to ten connections each), two
+Kafka clients and three Node processes. Allow memory/CPU for all three; this
+consolidation does not remove the worker's resource needs. Publishing and delivery
+now share a deployment/restart/scale boundary. Start with one service replica.
+The supervisor itself does not publish, consume, send email or change delivery
+state. Outbox leases, manual commits, idempotency, bounded retries, DLQ and UNKNOWN
+handling stay in the existing processes.
+
 ## Application variables
 
 Set variables in Railway, not in committed files. The examples below use the
@@ -133,26 +179,26 @@ exact service names from this guide; references must match your actual names.
 Choose `PORT=8080` on each application service to make the private target port
 explicit. The programs still read the `PORT` supplied through their environment.
 
-| Variable                  | Services                               | Value/purpose                                                                                      |
-| ------------------------- | -------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `RAILWAY_DOCKERFILE_PATH` | Each repository-backed service         | Exact path from the service table; selects the Dockerfile through dashboard variables              |
-| `NODE_ENV`                | All four apps                          | `production` (already in Docker images)                                                            |
-| `HOST`                    | All four apps                          | `::` (already in Docker images); accepts private IPv6 and IPv4 on Linux                            |
-| `PORT`                    | All four apps                          | `8080`; separate containers can reuse the same port                                                |
-| `DATABASE_URL`            | API, publisher, worker                 | `${{postgres.DATABASE_URL}}`; verify this is the private URL, not `DATABASE_PUBLIC_URL`            |
-| `APP_ORIGIN`              | API                                    | Exact public web origin, such as `https://<web-domain>`; no trailing slash                         |
-| `ADMIN_PASSWORD_HASH`     | API                                    | Separate staging administrator's salted scrypt hash                                                |
-| `API_UPSTREAM_URL`        | Web runtime                            | `http://${{api.RAILWAY_PRIVATE_DOMAIN}}:${{api.PORT}}`                                             |
-| `VITE_API_BASE_URL`       | Web build                              | Leave empty: browser uses same-origin `/api`. Optional exact public HTTPS **web** origin, no slash |
-| `STAGING_ACCESS_USERNAME` | Web runtime                            | Reviewer username, 1..64 letters/digits/`.`/`_`/`-`                                                |
-| `STAGING_ACCESS_PASSWORD` | Web runtime                            | Separate randomly generated 24..256 character staging access secret                                |
-| `KAFKA_BROKERS`           | Publisher, worker; API for topic setup | `${{kafka.RAILWAY_PRIVATE_DOMAIN}}:9092`                                                           |
-| `KAFKA_TOPIC`             | Publisher, worker; API for setup       | `notifyflow.notification-delivery.v1`                                                              |
-| `KAFKA_DEAD_LETTER_TOPIC` | Same                                   | `notifyflow.notification-delivery.v1.dead-letter`                                                  |
-| `KAFKA_GROUP_ID`          | Worker                                 | `notifyflow-staging-delivery-v1`; keep stable across restarts                                      |
-| `PROCESS_HEALTH_ENABLED`  | Publisher, worker only                 | `true`; opens their private health listener on `PORT`                                              |
-| `RESEND_API_KEY`          | Worker only                            | Dedicated staging provider credential                                                              |
-| `EMAIL_FROM`              | Worker only                            | Resend-authorized staging sender                                                                   |
+| Variable                  | Services                              | Value/purpose                                                                                      |
+| ------------------------- | ------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `RAILWAY_DOCKERFILE_PATH` | Each repository-backed service        | Exact path from the service table; selects the Dockerfile through dashboard variables              |
+| `NODE_ENV`                | Web, API, delivery-runtime            | `production` (already in Docker images)                                                            |
+| `HOST`                    | Web, API, delivery-runtime            | `::` (already in Docker images); accepts private IPv6 and IPv4 on Linux                            |
+| `PORT`                    | Web, API, delivery-runtime            | `8080`; separate containers can reuse the same port                                                |
+| `DATABASE_URL`            | API, delivery-runtime                 | `${{postgres.DATABASE_URL}}`; verify this is the private URL, not `DATABASE_PUBLIC_URL`            |
+| `APP_ORIGIN`              | API                                   | Exact public web origin, such as `https://<web-domain>`; no trailing slash                         |
+| `ADMIN_PASSWORD_HASH`     | API                                   | Separate staging administrator's salted scrypt hash                                                |
+| `API_UPSTREAM_URL`        | Web runtime                           | `http://${{api.RAILWAY_PRIVATE_DOMAIN}}:${{api.PORT}}`                                             |
+| `VITE_API_BASE_URL`       | Web build                             | Leave empty: browser uses same-origin `/api`. Optional exact public HTTPS **web** origin, no slash |
+| `STAGING_ACCESS_USERNAME` | Web runtime                           | Reviewer username, 1..64 letters/digits/`.`/`_`/`-`                                                |
+| `STAGING_ACCESS_PASSWORD` | Web runtime                           | Separate randomly generated 24..256 character staging access secret                                |
+| `KAFKA_BROKERS`           | Delivery runtime; API for topic setup | `${{kafka.RAILWAY_PRIVATE_DOMAIN}}:9092`                                                           |
+| `KAFKA_TOPIC`             | Delivery runtime; API for setup       | `notifyflow.notification-delivery.v1`                                                              |
+| `KAFKA_DEAD_LETTER_TOPIC` | Same                                  | `notifyflow.notification-delivery.v1.dead-letter`                                                  |
+| `KAFKA_GROUP_ID`          | Delivery runtime (worker)             | `notifyflow-staging-delivery-v1`; keep stable across restarts                                      |
+| `PROCESS_HEALTH_ENABLED`  | Delivery runtime                      | `true`; enables the supervisor health listener on `PORT`                                           |
+| `RESEND_API_KEY`          | Delivery runtime (worker)             | Dedicated staging provider credential                                                              |
+| `EMAIL_FROM`              | Delivery runtime (worker)             | Resend-authorized staging sender                                                                   |
 
 The API's normal request path needs only PostgreSQL, not Kafka or Resend. Its
 Kafka variables are used by the topic-setup command, not notification acceptance.
@@ -175,8 +221,9 @@ Existing reliability settings remain supported:
 | `OUTBOX_LEASE_MS`             | Publishers                                   | `60000`            |
 | `OUTBOX_POLL_MS`              | Publishers                                   | `500`              |
 
-Each Node process has a maximum pool of 10 database connections. Account for API,
-publisher, worker, migration and readiness connections before adding replicas.
+API, publisher and worker each have a maximum pool of ten database connections.
+Combining the latter two still uses two pools; the supervisor has no database
+pool. Account for migration and readiness activity before adding replicas.
 
 ### Per-service variable checklist
 
@@ -184,7 +231,7 @@ Enter these values in the dashboard, replacing angle-bracket placeholders with
 real staging values. The blocks are variable lists, not shell commands or files
 to commit. Service names in `${{...}}` references are case-sensitive.
 
-First add these common variables to **web, API, publisher and worker only**:
+First add these common variables to **web, API and delivery-runtime only**:
 
 ```dotenv
 NODE_ENV=production
@@ -223,18 +270,7 @@ KAFKA_DEAD_LETTER_TOPIC=notifyflow.notification-delivery.v1.dead-letter
 DELIVERY_MAX_ATTEMPTS=3
 ```
 
-**Publisher**:
-
-```dotenv
-RAILWAY_DOCKERFILE_PATH=infra/railway/Dockerfile.api
-DATABASE_URL=${{postgres.DATABASE_URL}}
-KAFKA_BROKERS=${{kafka.RAILWAY_PRIVATE_DOMAIN}}:9092
-KAFKA_TOPIC=notifyflow.notification-delivery.v1
-KAFKA_DEAD_LETTER_TOPIC=notifyflow.notification-delivery.v1.dead-letter
-PROCESS_HEALTH_ENABLED=true
-```
-
-**Worker**:
+**Delivery runtime**:
 
 ```dotenv
 RAILWAY_DOCKERFILE_PATH=infra/railway/Dockerfile.api
@@ -244,14 +280,16 @@ KAFKA_TOPIC=notifyflow.notification-delivery.v1
 KAFKA_DEAD_LETTER_TOPIC=notifyflow.notification-delivery.v1.dead-letter
 KAFKA_GROUP_ID=notifyflow-staging-delivery-v1
 PROCESS_HEALTH_ENABLED=true
+DELIVERY_MAX_ATTEMPTS=3
 RESEND_API_KEY=<dedicated-staging-provider-key>
 EMAIL_FROM=<authorized-staging-sender>
 ```
 
 Keep retry/lease/concurrency values at the defaults above unless reviewing a
 specific change; all workers must use compatible settings. The API captures
-`DELIVERY_MAX_ATTEMPTS` per notification. No Resend key belongs on web, API,
-publisher, PostgreSQL or Kafka.
+`DELIVERY_MAX_ATTEMPTS` per notification. Put the Resend key only on
+`delivery-runtime`; the supervisor strips provider credentials from the publisher
+child environment. No Resend key belongs on web, API, PostgreSQL or Kafka.
 
 **Kafka** (no Node `PORT` or HTTP healthcheck):
 
@@ -275,14 +313,13 @@ the password into their own source files.
 
 ### Dashboard networking checklist
 
-| Service     | Listener used in staging                                     | Networking setting                                                 |
-| ----------- | ------------------------------------------------------------ | ------------------------------------------------------------------ |
-| `web`       | HTTP `8080` behind Railway HTTPS                             | Generate/attach the single public HTTPS domain, target port `8080` |
-| `api`       | Private HTTP `8080`                                          | No public domain or TCP proxy                                      |
-| `publisher` | Private health HTTP `8080`; outbound PostgreSQL/Kafka        | No public domain or TCP proxy                                      |
-| `worker`    | Private health HTTP `8080`; outbound PostgreSQL/Kafka/Resend | No public domain or TCP proxy                                      |
-| `postgres`  | Private TCP `5432`                                           | No public access/TCP proxy; use private `DATABASE_URL`             |
-| `kafka`     | Private broker TCP `9092`, controller TCP `9093`             | No public domain or TCP proxy                                      |
+| Service            | Listener used in staging                                                                             | Networking setting                                                 |
+| ------------------ | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `web`              | HTTP `8080` behind Railway HTTPS                                                                     | Generate/attach the single public HTTPS domain, target port `8080` |
+| `api`              | Private HTTP `8080`                                                                                  | No public domain or TCP proxy                                      |
+| `delivery-runtime` | Private health HTTP `8080`; child probes on loopback `8081`/`8082`; outbound PostgreSQL/Kafka/Resend | No public domain or TCP proxy; do not expose child ports           |
+| `postgres`         | Private TCP `5432`                                                                                   | No public access/TCP proxy; use private `DATABASE_URL`             |
+| `kafka`            | Private broker TCP `9092`, controller TCP `9093`                                                     | No public domain or TCP proxy                                      |
 
 Keep all services in the same staging environment/region and disable service
 sleeping for this initial setup. Private HTTP health listeners do not require
@@ -398,7 +435,7 @@ Volume-backed broker redeploys have downtime.
 Keep its volume, identity, offsets and consumer group stable across restarts.
 Docker HEALTHCHECK runs the broker CLI locally, but **Railway's deployment
 healthcheck is HTTP and does not use this Docker probe**. Check broker logs and
-run its CLI, then gate publisher/worker startup using their `/ready` endpoints.
+run its CLI, then gate delivery-runtime startup using its aggregate `/ready` endpoint.
 
 Kafka's PLAINTEXT protocol is confined to the encrypted Railway private network.
 This trusts services inside that environment; no SASL/ACL system was added.
@@ -410,7 +447,7 @@ broker authentication/TLS review. See [Apache Kafka 3.9 KRaft quick start](https
 
 ## Deployment order (manual, when authorized)
 
-1. Prepare the staging environment and six services in the dashboard. For each
+1. Prepare the staging environment and five services in the dashboard. For each
    repository-backed service, select the same repository/ref, Root Directory `/`
    and the exact `RAILWAY_DOCKERFILE_PATH` value. Enter the start, pre-deploy,
    healthcheck, restart and teardown settings from this guide; leave legacy Config
@@ -426,11 +463,21 @@ broker authentication/TLS review. See [Apache Kafka 3.9 KRaft quick start](https
 5. In the running API service shell, execute `node apps/api/dist/setup-kafka.js`
    from `/app` (or `npm run kafka:topics:production`). This uses the private broker
    and creates both topics. This command is idempotent; do not run it during builds.
-6. Deploy the publisher and worker, with `PROCESS_HEALTH_ENABLED=true`. Wait for
-   both private `/ready` probes to pass. Worker readiness also requires joining
-   the consumer group and recent heartbeats.
+6. Deploy `delivery-runtime` with the supervisor start command,
+   `PROCESS_HEALTH_ENABLED=true` and the 45-second draining setting. Wait for its
+   private `/ready` probe to pass; it checks both processes, including the worker's
+   consumer-group membership and recent heartbeats.
 7. Deploy `web` and connect its HTTPS domain. Verify the gate and admin login,
    then run the staging acceptance checks below.
+
+When switching an existing six-service environment, stop the old standalone
+publisher and worker before starting `delivery-runtime`, then retire those two
+application services after verification. Do not leave old and new runtimes running
+unintentionally. Preserve the existing Kafka consumer group, topic names, database
+URL, retry settings and PostgreSQL/Kafka volumes. Pending outbox rows and claimed
+work use the existing recovery rules; do not reset offsets, tables or volumes.
+For a code-compatible rollback to separate processes, stop the combined service
+first, then start the old pair with the same configuration.
 
 The Dockerfiles do not create services, reference variables, public domains,
 healthcheck settings or volumes in Railway. Those dashboard settings must be
@@ -442,14 +489,13 @@ weaken validation or expose infrastructure publicly.
 
 ## Health and testing
 
-| Service    | Liveness                         | Dashboard Healthcheck Path / readiness                                                                                        |
-| ---------- | -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| Web        | `/health`, no gate               | Set `/health`, timeout 120 s, `PORT=8080`; bundle must exist before startup                                                   |
-| API        | `/health`, no DB dependency      | Set `/ready`, timeout 120 s, `PORT=8080`; migrated PostgreSQL schema reachable                                                |
-| Publisher  | Private `/health` when enabled   | Set `/ready`, timeout 120 s, `PORT=8080`, `PROCESS_HEALTH_ENABLED=true`; PostgreSQL and both topic leaders                    |
-| Worker     | Private `/health` when enabled   | Set `/ready`, timeout 120 s, `PORT=8080`, `PROCESS_HEALTH_ENABLED=true`; same dependencies plus consumer membership/heartbeat |
-| PostgreSQL | Native `pg_isready` command      | Leave HTTP path unset; run `pg_isready -h 127.0.0.1 -p 5432` inside the database service before API migrations                |
-| Kafka      | Docker's native broker CLI probe | Leave HTTP path unset; verify native broker readiness, then publisher/worker `/ready`                                         |
+| Service          | Liveness                                  | Dashboard Healthcheck Path / readiness                                                                                                                      |
+| ---------------- | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Web              | `/health`, no gate                        | Set `/health`, timeout 120 s, `PORT=8080`; bundle must exist before startup                                                                                 |
+| API              | `/health`, no DB dependency               | Set `/ready`, timeout 120 s, `PORT=8080`; migrated PostgreSQL schema reachable                                                                              |
+| Delivery runtime | `/health` while the supervisor is serving | Set `/ready`, timeout 120 s, `PORT=8080`, `PROCESS_HEALTH_ENABLED=true`; both child probes, migrated database, topic leaders and joined/heartbeating worker |
+| PostgreSQL       | Native `pg_isready` command               | Leave HTTP path unset; run `pg_isready -h 127.0.0.1 -p 5432` inside the database service before API migrations                                              |
+| Kafka            | Docker's native broker CLI probe          | Leave HTTP path unset; verify native broker readiness, then delivery-runtime `/ready`                                                                       |
 
 Readiness errors return only service/status, never credentials, SQL or broker
 errors. Dependency probes are coalesced and HTTP responses have an eight-second
@@ -484,7 +530,7 @@ dead-letter, idempotency, tenant and UNKNOWN tests remain in place.
 After an authorized staging deployment, verify:
 
 1. `/health` on the public web origin responds, while `/` without reviewer
-   credentials challenges. API, worker, publisher, Kafka and PostgreSQL have no
+   credentials challenges. API, delivery-runtime, Kafka and PostgreSQL have no
    public domain/TCP proxy.
 2. Sign in through HTTPS. Inspect the session cookie for HttpOnly, Secure,
    SameSite=Strict and `/api` scope. Wrong Origin or missing CSRF must return 403.
@@ -493,9 +539,15 @@ After an authorized staging deployment, verify:
 4. With an explicitly authorized staging Resend recipient, submit one email and
    verify HTTP 202, history, attempt tracking and eventual provider acceptance.
    Automated tests do not send this email; Resend SENT is not inbox confirmation.
-5. Stop the worker, submit a notification and verify PENDING; restart it and
+5. Stop `delivery-runtime`, submit a notification and verify PENDING; restart it and
    verify processing. Stop Kafka, submit work, restart Kafka and verify outbox
    publication. Restart the broker again and verify the topics/offsets persist.
+   In a controlled staging check, terminate one child and verify the supervisor
+   stops its sibling, exits nonzero and Railway restarts the pair. Send SIGTERM
+   to the supervisor and verify both drain before the 45-second platform deadline.
+   Actual worker termination can produce UNKNOWN when provider acceptance is
+   uncertain; do not resend such records automatically. Exercise crash boundaries
+   with the local mock tests before attempting any authorized staging check.
 6. Use the **local mock suites**, not real provider traffic, to verify 429/503
    retries, exhaustion/dead letters, uncertain outcomes and crash boundaries.
    Do not add failure-injection switches to the production worker.
@@ -504,7 +556,7 @@ After an authorized staging deployment, verify:
 
 Record image/revision IDs and a backup before each deployment. Stop new writes
 and drain/pause workers/publisher for an incompatible release. Roll back the
-web/API/publisher/worker to the last **schema- and event-compatible** revision as
+web/API/delivery-runtime to the last **schema- and event-compatible** revision as
 a coordinated release, retaining PostgreSQL/Kafka volumes, cluster ID and group.
 Redeploying old code does not undo a migration. Prefer an additive corrective
 migration; restore a backup only through an explicit recovery plan that reconciles
@@ -529,7 +581,51 @@ limiting, per-user identity and safe dead-letter reconciliation remain future
 work. A published event can expire from Kafka before a long-disabled worker
 consumes it; monitor lag versus retention. Health checks do not prove capacity.
 
-## Dashboard documentation review (2026-10-21)
+## Delivery-runtime validation (2026-10-26)
+
+The API Dockerfile, dependency lockfile, existing build scripts, database schema,
+outbox implementation, Kafka delivery logic and delivery state machine were not
+changed. Standalone entrypoints only gained idempotent shutdown handling and
+supervisor-disconnect cleanup. The new supervisor is a process owner, not another
+delivery implementation.
+
+| Check                                                   | Actual result                                                                                  |
+| ------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| API unit/HTTP tests on Windows                          | 143 passed; three Unix signal cases skipped on Windows                                         |
+| Complete supervisor process suite in Linux/Node 24      | All 11 passed, including the three platform-specific cases                                     |
+| Frontend and production gateway tests                   | 16 passed                                                                                      |
+| Isolated PostgreSQL integration tests                   | 47 passed                                                                                      |
+| Real-Kafka retry/crash/DLQ regression tests             | Eight passed                                                                                   |
+| Chromium workflow                                       | One passed                                                                                     |
+| Type checking, ESLint, API/web production builds        | Passed                                                                                         |
+| Existing API Dockerfile built from repository root      | Passed; compiled supervisor and both entrypoints present                                       |
+| Combined production image against test PostgreSQL/Kafka | Aggregate `/ready` passed; duplicate requests retained one notification/outbox event/attempt   |
+| Production-image lifecycle                              | SIGTERM drained both children and exited 0; killing its worker stopped the service with exit 1 |
+
+The Linux supervisor suite overlaps the Windows suite; these counts must not be
+added as separate distinct tests. Its fixtures are real subprocesses with mock
+health endpoints and no database/provider access. The production-image smoke
+check used only guarded test services and supplied no Resend credentials; the
+worker correctly persisted PROVIDER_NOT_CONFIGURED after outbox publication.
+Success/retry/DLQ/UNKNOWN behavior remains covered by the existing mock-provider
+and real-Kafka regressions. No actual email was sent.
+
+Windows browser-test teardown required stopping the two test servers owned by
+this run after the browser assertion passed. Its mock delivery pump initially
+interfered with an overlapping image smoke check; the image check was repeated
+successfully after those servers stopped. An initial synthetic request also
+omitted the required idempotency hash; the database rejected it and its fixture
+was cleaned up before correcting the check. These were validation setup issues,
+not changes to application delivery behavior. Existing KafkaJS negative-timer
+warnings and host/container clock pauses remain; no capacity/timing conclusions
+are drawn from these functional checks.
+
+No staging deployment, cloud configuration, database reset, commit or push was
+performed. Development services/data were preserved. Dashboard variables,
+networking, volumes, sender verification and the 45-second runtime drain setting
+still require manual configuration and verification in Railway.
+
+## Historical dashboard documentation review (2026-10-21)
 
 This follow-up changes only this guide. Application code, Dockerfiles and the
 existing unused JSON references remain unchanged. Railway's current official

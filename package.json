@@ -19,6 +19,7 @@
     "dev:worker": "npm run dev:worker --workspace=@notifyflow/api",
     "start:publisher": "npm run start:publisher --workspace=@notifyflow/api",
     "start:worker": "npm run start:worker --workspace=@notifyflow/api",
+    "start:delivery": "npm run start:delivery --workspace=@notifyflow/api",
     "kafka:topics": "npm run kafka:topics --workspace=@notifyflow/api",
     "kafka:topics:production": "npm run kafka:topics:production --workspace=@notifyflow/api",
     "kafka:up": "docker compose --env-file infra/.env -f infra/compose.yml up -d --wait kafka && npm run kafka:topics",
