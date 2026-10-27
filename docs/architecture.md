@@ -212,7 +212,9 @@ guarantees, [operations](async-operations.md) for startup/recovery, and the
 The [Railway staging preparation](railway-staging.md) adds independently runnable
 production entrypoints for the four existing application roles. Only the web
 static server/gateway is public; it forwards same-origin browser requests to the
-private API. PostgreSQL, Kafka, publisher and worker stay on private networking.
+private API. PostgreSQL and Kafka stay private. For staging, a `delivery-runtime`
+service supervises the separate publisher and worker processes in one container,
+with an aggregate readiness check and a shared restart/deployment boundary.
 The schema, transactional outbox and retry/UNKNOWN transitions are unchanged.
 See that guide for KRaft persistence, health checks and deployment boundaries.
 

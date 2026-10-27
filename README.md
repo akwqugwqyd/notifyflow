@@ -144,7 +144,10 @@ Use Ctrl+C in its terminal to stop a foreground process.
 For compiled builds: npm.cmd run build builds both apps. npm.cmd start runs the
 compiled API (build first). Vite development proxying remains the local dashboard
 setup. Railway staging uses the production web server, private API gateway and
-separate API/publisher/worker processes; see [Railway staging](docs/railway-staging.md).
+an API service and a `delivery-runtime` service supervising separate publisher
+and worker processes. After building, `npm.cmd run start:delivery` starts the
+combined runtime locally; see [Railway staging](docs/railway-staging.md) for its
+production command, health checks and five-service setup.
 
 ## Email provider setup
 

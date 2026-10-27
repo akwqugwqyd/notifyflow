@@ -12,12 +12,16 @@ const stop = new AbortController();
 const config = readMessagingConfig();
 let health: Awaited<ReturnType<typeof startProcessHealth>>;
 const shutdown = () => {
+  if (stop.signal.aborted) return;
   stop.abort();
   health?.close();
   setTimeout(() => process.exit(1), 30_000).unref();
 };
 process.once('SIGINT', shutdown);
 process.once('SIGTERM', shutdown);
+process.once('disconnect', shutdown);
+process.channel?.unref();
+if (process.send && !process.connected) shutdown();
 let close: Awaited<ReturnType<typeof startDeliveryWorker>> | undefined;
 try {
   health = await startProcessHealth('notifyflow-worker', async () => {
