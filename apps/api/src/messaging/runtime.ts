@@ -2,6 +2,11 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { deliveryEventSchema } from './event.js';
 import { createKafka, createKafkaPublisher } from './kafka.js';
 import type { MessagingConfig } from './config.js';
+import {
+  KafkaDiagnosticError,
+  kafkaContext,
+  kafkaDiagnostics,
+} from './diagnostics.js';
 import type { PrismaClient } from '../generated/prisma/client.js';
 import type { EmailProvider } from '../services/email-provider.js';
 import { createDeliveryRepository } from '../repositories/delivery-repository.js';
@@ -36,8 +41,14 @@ export async function runOutboxPublisher(
     while (!signal.aborted) {
       try {
         if (!(await service.publishOne())) await wait(config.pollMs, signal);
-      } catch {
-        console.error('Outbox publication unavailable; durable event retained');
+      } catch (error) {
+        console.error(
+          'Outbox publication unavailable; durable event retained',
+          {
+            stage: 'outbox-publication',
+            ...kafkaDiagnostics(error),
+          },
+        );
         await wait(1_000, signal);
       }
     }
@@ -64,23 +75,44 @@ export async function startDeliveryWorker(
     heartbeatInterval: 3_000,
     allowAutoTopicCreation: false,
   });
+  const context = kafkaContext(config);
+  let stage = 'consumer-connect';
+  console.info('Kafka consumer starting', context);
   let joined = false;
   let lastHeartbeat = 0;
   consumer.on(consumer.events.GROUP_JOIN, () => {
+    stage = 'consumer-running';
     joined = true;
     lastHeartbeat = Date.now();
+    console.info('Kafka consumer group joined', context);
   });
   consumer.on(consumer.events.HEARTBEAT, () => {
     lastHeartbeat = Date.now();
   });
   consumer.on(consumer.events.REBALANCING, () => {
+    stage = 'consumer-rebalancing';
     joined = false;
+    console.info('Kafka consumer rebalancing', context);
   });
   consumer.on(consumer.events.DISCONNECT, () => {
+    stage = 'consumer-disconnected';
     joined = false;
   });
   consumer.on(consumer.events.STOP, () => {
+    stage = 'consumer-stopped';
     joined = false;
+  });
+  consumer.on(consumer.events.REQUEST_TIMEOUT, ({ payload }) => {
+    console.error('Kafka consumer request timed out', {
+      ...context,
+      stage,
+      ...kafkaDiagnostics(
+        Object.assign(new Error('Kafka request timeout'), {
+          name: 'KafkaJSRequestTimeoutError',
+          broker: payload.broker,
+        }),
+      ),
+    });
   });
   let fail!: (error: Error) => void;
   const failure = new Promise<never>((_resolve, reject) => {
@@ -91,9 +123,17 @@ export async function startDeliveryWorker(
   void failure.catch(() => undefined);
   consumer.on(consumer.events.CRASH, ({ payload }) => {
     joined = false;
-    console.error('Kafka consumer stopped', { restarting: payload.restart });
+    console.error('Kafka consumer stopped', {
+      ...context,
+      stage,
+      restarting: payload.restart,
+      ...kafkaDiagnostics(payload.error),
+    });
+    stage = 'consumer-crashed';
     if (!payload.restart && !signal.aborted)
-      fail(new Error('Kafka consumer requires restart'));
+      fail(
+        new KafkaDiagnosticError('consumer-crash', 'unknown', payload.error),
+      );
   });
   let recovery: Promise<unknown> = Promise.resolve();
   let recovering = false;
@@ -114,17 +154,28 @@ export async function startDeliveryWorker(
   }, 5_000);
   timer.unref();
   try {
+    let attempt = 0;
     while (!signal.aborted) {
       try {
+        stage = 'consumer-connect';
         await consumer.connect();
+        stage = 'consumer-subscribe';
         await consumer.subscribe({ topic: config.topic, fromBeginning: true });
         break;
-      } catch {
-        console.error('Kafka consumer unavailable; retrying');
+      } catch (error) {
+        console.error('Kafka consumer unavailable; retrying', {
+          ...context,
+          stage,
+          attempt: ++attempt,
+          retryInMs: 1_000,
+          ...kafkaDiagnostics(error),
+        });
         await wait(1_000, signal);
       }
     }
-    if (!signal.aborted)
+    if (!signal.aborted) {
+      stage = 'consumer-group-join';
+      console.info('Kafka consumer subscription ready; joining group', context);
       await consumer.run({
         autoCommit: false,
         partitionsConsumedConcurrently: config.concurrency,
@@ -159,7 +210,13 @@ export async function startDeliveryWorker(
           }
         },
       });
+    }
   } catch (error) {
+    console.error('Kafka consumer startup failed', {
+      ...context,
+      stage,
+      ...kafkaDiagnostics(error),
+    });
     clearInterval(timer);
     await consumer.disconnect();
     throw error;
@@ -175,6 +232,12 @@ export async function startDeliveryWorker(
       failure,
       isReady: () =>
         joined && !signal.aborted && Date.now() - lastHeartbeat < 30_000,
+      checkReady: () => {
+        if (!joined || signal.aborted)
+          throw new KafkaDiagnosticError(stage, 'consumer-not-joined');
+        if (Date.now() - lastHeartbeat >= 30_000)
+          throw new KafkaDiagnosticError(stage, 'heartbeat-stale');
+      },
     },
   );
 }

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { readMessagingConfig } from '../src/messaging/config.js';
 import { ensureMessagingTopics } from '../src/messaging/kafka.js';
+import { kafkaDiagnostics } from '../src/messaging/diagnostics.js';
 
 const admin = vi.hoisted(() => ({
   connect: vi.fn(),
@@ -28,6 +29,8 @@ const metadata = {
 beforeEach(() => {
   vi.useFakeTimers();
   vi.resetAllMocks();
+  vi.spyOn(console, 'info').mockImplementation(() => undefined);
+  vi.spyOn(console, 'error').mockImplementation(() => undefined);
   admin.connect.mockResolvedValue(undefined);
   admin.createTopics.mockResolvedValue(true);
   admin.fetchTopicMetadata.mockResolvedValue(metadata);
@@ -104,4 +107,36 @@ it('reports topic-creation failures and disconnects without polling metadata', a
   await expect(ensureMessagingTopics(config)).rejects.toBe(error);
   expect(admin.fetchTopicMetadata).not.toHaveBeenCalled();
   expect(admin.disconnect).toHaveBeenCalledOnce();
+});
+
+it('retains the missing-topic diagnostic if metadata never contains both topics', async () => {
+  admin.fetchTopicMetadata.mockResolvedValue({ topics: [] });
+  const result = expect(ensureMessagingTopics(config)).rejects.toSatisfy(
+    (error: unknown) =>
+      kafkaDiagnostics(error).category === 'topic-missing-or-unknown',
+  );
+  await Promise.all([result, vi.runAllTimersAsync()]);
+  expect(console.error).toHaveBeenCalledWith(
+    'Kafka topic setup operation failed',
+    expect.objectContaining({
+      category: 'topic-missing-or-unknown',
+      topic: config.topic,
+    }),
+  );
+});
+
+it('logs the connect stage and preserves its error if cleanup fails too', async () => {
+  const error = Object.assign(new Error('private database URL'), {
+    code: 'ENOTFOUND',
+  });
+  admin.connect.mockRejectedValue(error);
+  admin.disconnect.mockRejectedValue(new Error('private cleanup error'));
+  await expect(ensureMessagingTopics(config)).rejects.toBe(error);
+  expect(console.error).toHaveBeenCalledWith(
+    'Kafka topic setup operation failed',
+    expect.objectContaining({ stage: 'topic-setup-connect', category: 'dns' }),
+  );
+  expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain(
+    'private',
+  );
 });

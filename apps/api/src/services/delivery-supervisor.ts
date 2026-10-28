@@ -1,6 +1,7 @@
 import { fork, type ChildProcess } from 'node:child_process';
 import { readConfig } from '../config.js';
 import { startProcessHealth } from './readiness.js';
+import { KafkaDiagnosticError } from '../messaging/diagnostics.js';
 
 type Role = 'publisher' | 'worker';
 const childPorts: Record<Role, number> = { publisher: 8081, worker: 8082 };
@@ -45,19 +46,27 @@ export async function runDeliveryRuntime(options: {
       if (!healthy()) throw new Error('Delivery processes unavailable');
       await Promise.all(
         children.map(async ({ role }) => {
-          const response = await fetch(
-            `http://127.0.0.1:${childPorts[role]}/ready`,
-            {
-              signal: AbortSignal.any([
-                healthStop.signal,
-                AbortSignal.timeout(7_000),
-              ]),
-              redirect: 'error',
-            },
-          );
-          await response.body?.cancel();
-          if (response.status !== 200)
-            throw new Error('Delivery child is not ready');
+          try {
+            const response = await fetch(
+              `http://127.0.0.1:${childPorts[role]}/ready`,
+              {
+                signal: AbortSignal.any([
+                  healthStop.signal,
+                  AbortSignal.timeout(7_000),
+                ]),
+                redirect: 'error',
+              },
+            );
+            await response.body?.cancel();
+            if (response.status !== 200)
+              throw new Error('Delivery child is not ready');
+          } catch (error) {
+            throw new KafkaDiagnosticError(
+              `${role}-readiness`,
+              'unknown',
+              error,
+            );
+          }
         }),
       );
       if (!healthy()) throw new Error('Delivery processes stopping');

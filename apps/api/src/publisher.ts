@@ -1,5 +1,6 @@
 import { getDatabase, disconnectDatabase } from './database.js';
 import { readMessagingConfig } from './messaging/config.js';
+import { kafkaDiagnostics } from './messaging/diagnostics.js';
 import { runOutboxPublisher } from './messaging/runtime.js';
 import {
   startProcessHealth,
@@ -32,8 +33,8 @@ try {
   await getDatabase().$queryRaw`SELECT 1`;
   console.info('Outbox publisher started');
   await runOutboxPublisher(getDatabase(), config, stop.signal);
-} catch {
-  console.error('Outbox publisher failed');
+} catch (error) {
+  console.error('Outbox publisher failed', kafkaDiagnostics(error));
   process.exitCode = 1;
 } finally {
   health?.close();

@@ -540,6 +540,118 @@ unavailable private network, insufficient plan/volume capacity, unverified Resen
 sender or missing topics remains a deployment prerequisite, not a reason to
 weaken validation or expose infrastructure publicly.
 
+## Delivery-runtime Kafka readiness investigation (2026-10-28)
+
+Read-only inspection of the failed staging runtime deployment showed repeated
+`Kafka consumer unavailable; retrying` messages. Kafka 3.9.1 reached
+`Kafka Server started`. Runtime DNS logs resolved `kafka.railway.internal` to A
+and AAAA records, and network-flow logs showed bidirectional TCP traffic on 9092.
+This is evidence against a complete DNS/network outage, **not proof that topic
+metadata, advertised broker addresses or consumer-group coordination worked**.
+The dashboard has `node apps/api/dist/setup-kafka.js` configured as a runtime
+pre-deploy command. That setting alone does not establish that setup succeeded
+against the same broker and topic names as the running worker. Variable values
+were withheld by the connector, and no shell access was available.
+
+The previous worker retry catch discarded the actual exception; KafkaJS logging
+was deliberately disabled to avoid leaking payloads. Topic setup, process
+entrypoints and readiness catches also hid useful failure details. Therefore
+the historical logs cannot distinguish a missing topic from a metadata or
+connection error. No exact cloud root cause is claimed from those logs.
+Specifically, this repeated retry message comes from the loop surrounding
+`consumer.connect()` and `consumer.subscribe()`, **before `consumer.run()` starts
+group joining**. Group coordination is therefore not the direct source of that
+particular message; its errors have a separate `CRASH` path. The evidence
+narrows this startup failure to connection/subscription without identifying
+which operation or exception failed.
+The late `Notification worker started` message appeared during container teardown:
+the aborted startup loop could return without ever joining the group. Startup
+logging now avoids that misleading success message on shutdown.
+
+The worker now logs the operation stage (`consumer-connect`,
+`consumer-subscribe`, `consumer-group-join`), retry attempt/delay and validated
+broker/topic/group identifiers. Group join, rebalance, request timeout and crash
+events provide lifecycle evidence. A `GROUP_JOIN` event, rather than successful
+TCP connection or a process-start message, establishes group membership; recent
+heartbeats are still required. See the
+[KafkaJS instrumentation event definitions](https://kafka.js.org/docs/instrumentation-events).
+KafkaJS can retry internally before returning an exception or emitting `CRASH`;
+this change does not print every internal library log or alter its retry policy.
+
+Diagnostics follow bounded exception cause chains and emit only allowlisted
+error names, protocol types, socket codes, numeric codes/retry counts, retriable
+flags and validated broker endpoints. They never print raw exceptions, messages,
+stacks, Kafka event payloads, provider keys, database URLs, SASL data or full
+environment/configuration objects. Unknown failures remain `unknown` instead of
+dumping their contents. Public and loopback readiness responses remain the same
+generic 200/503 JSON; detailed failures are server logs only. Repeated identical
+readiness failures are logged at most once per 30 seconds, changed failures are
+logged immediately, and successful recovery is logged.
+
+| Diagnostic category                       | Interpretation and next check                                                                                                                                                                                                               |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `topic-missing-or-unknown`                | A required topic/partition is absent or not yet visible. Check both exact topic names and setup output on the same broker. `UNKNOWN_TOPIC_OR_PARTITION` can also be transient metadata propagation; it is not conclusive proof of deletion. |
+| `leader-unavailable`                      | A required partition has no usable leader or the request reached a stale leader. Describe topic partitions and check broker/controller health.                                                                                              |
+| `dns`                                     | Inspect `ENOTFOUND`/`EAI_AGAIN`, private DNS and environment membership.                                                                                                                                                                    |
+| `connectivity`                            | Inspect refused/reset/unreachable socket codes and the failed broker endpoint. Check both bootstrap addresses and advertised listeners; reaching one bootstrap broker is insufficient.                                                      |
+| `timeout`                                 | A request or readiness deadline elapsed. Inspect resources, broker pauses and request-timeout events; do not simply extend deployment deadlines.                                                                                            |
+| `consumer-group`                          | Inspect coordinator/rebalance/generation/protocol errors, the existing group ID, and broker logs for `__consumer_offsets`. Do not reset group offsets or delete the group.                                                                  |
+| `authorization` / `authentication`        | Check topic/group access or listener/security configuration. Never paste credentials into logs or disable security as a workaround.                                                                                                         |
+| `consumer-not-joined` / `heartbeat-stale` | The worker has not joined, is rebalancing/disconnected/stopped, or has no recent heartbeat. Correlate worker stage/crash logs; keep readiness enforced.                                                                                     |
+| `unknown`                                 | No safe recognized machine field was available. Use read-only broker inspection and sanitized error codes rather than enabling raw payload/exception logging.                                                                               |
+
+When diagnosing an existing environment, use its service shell only if available;
+these commands run **inside the Kafka container**, not on a developer laptop.
+They are read-only. The topic names below are application defaults: substitute
+the exact delivery-runtime values if customized, and use the broker's configured
+private hostname if different.
+
+```sh
+/opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka.railway.internal:9092 --list
+/opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka.railway.internal:9092 --describe --topic notifyflow.notification-delivery.v1
+/opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka.railway.internal:9092 --describe --topic notifyflow.notification-delivery.v1.dead-letter
+/opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server kafka.railway.internal:9092 --describe --group notifyflow-delivery-v1 --state
+```
+
+Compare `KAFKA_BROKERS`, `KAFKA_TOPIC`, `KAFKA_DEAD_LETTER_TOPIC` and
+`KAFKA_GROUP_ID` across topic setup and runtime using dashboard values without
+sharing unrelated secrets. If missing topics are confirmed, the existing
+idempotent setup command is `node apps/api/dist/setup-kafka.js` from `/app` in
+the API image, with the same Kafka configuration. It creates delivery and DLQ
+topics and waits for their leaders; it does not reset existing topics or offsets.
+Running setup is an explicit operational action, not part of this investigation.
+If the shell is unavailable, collect setup/deploy/DNS/network logs; do not deploy
+a maintenance service, reset Kafka storage or weaken `/ready` to gather evidence.
+
+Aggregate readiness still requires **both** publisher and worker checks. The
+worker requires group membership, a heartbeat newer than 30 seconds, migrated
+PostgreSQL availability and usable leaders for both delivery and DLQ topics.
+The supervisor logs which child's readiness failed, while that child's logs
+identify the dependency/category. Retry scheduling, outbox leases, explicit
+offset commits, DLQ creation, idempotency and UNKNOWN/manual-reconciliation
+behavior are unchanged. These diagnostic changes have not been deployed.
+
+### Local validation of the diagnostic changes (completed 2026-10-29)
+
+| Check                                                                 | Measured result                                   |
+| --------------------------------------------------------------------- | ------------------------------------------------- |
+| Focused diagnostic, worker lifecycle, topic setup and readiness tests | 43 passed (included in API suite below)           |
+| Full API unit/HTTP/process suite                                      | 179 passed, 3 existing Unix-only skips on Windows |
+| Frontend regression suite                                             | 16 passed                                         |
+| Existing isolated real-Kafka delivery/reliability/process suite       | 8 passed                                          |
+| Type checking, ESLint and API/frontend production builds              | Passed                                            |
+
+The first sandboxed full unit run had process-startup and timeout failures. The
+affected files passed with normal child-process access (58 tests, 3 existing
+skips), and the subsequent complete suite passed. Initial lint errors in cleanup
+handlers were corrected before the passing lint run. Kafka tests emitted the
+existing `TimeoutNegativeWarning`; this functional run is not a performance
+measurement. Tests used mock providers and isolated PostgreSQL on 5433/Kafka on
+19092; the test database had no pending migrations. The previously stopped test
+broker was returned to its stopped state. Development databases, broker storage
+and Railway configuration were not changed. No deployment, commit or push was
+performed, and the new diagnostics have not yet observed a live Railway failure.
+
 ## Health and testing
 
 | Service          | Liveness                                  | Dashboard Healthcheck Path / readiness                                                                                                                      |
