@@ -3,6 +3,11 @@ import type { PrismaClient } from '../generated/prisma/client.js';
 import { readConfig } from '../config.js';
 import { createKafka } from '../messaging/kafka.js';
 import type { MessagingConfig } from '../messaging/config.js';
+import {
+  assertTopicLeaders,
+  KafkaDiagnosticError,
+  kafkaDiagnostics,
+} from '../messaging/diagnostics.js';
 
 export async function checkDatabaseReady(database: PrismaClient) {
   // Validate a required migrated table/column even when it contains no rows.
@@ -15,24 +20,28 @@ export async function checkKafkaReady(config: MessagingConfig) {
     retries: 0,
     requestTimeout: 3_000,
   }).admin();
+  let stage = 'readiness-connect';
+  let failed = false;
   try {
     await admin.connect();
+    stage = 'readiness-topic-metadata';
     const metadata = await admin.fetchTopicMetadata({
       topics: [config.topic, config.deadLetterTopic],
     });
-    if (
-      metadata.topics.length !== 2 ||
-      metadata.topics.some(
-        (topic) =>
-          !topic.partitions.length ||
-          topic.partitions.some(
-            (part) => part.leader < 0 || part.partitionErrorCode !== 0,
-          ),
-      )
-    )
-      throw new Error('Messaging topics unavailable');
+    assertTopicLeaders(metadata, [config.topic, config.deadLetterTopic]);
+  } catch (error) {
+    failed = true;
+    throw new KafkaDiagnosticError(stage, 'unknown', error);
   } finally {
-    await admin.disconnect();
+    await admin.disconnect().catch((error: unknown) => {
+      // A cleanup error must not hide the original dependency failure.
+      if (!failed)
+        throw new KafkaDiagnosticError(
+          'readiness-disconnect',
+          'unknown',
+          error,
+        );
+    });
   }
 }
 
@@ -45,6 +54,8 @@ export function readyHandler(
   // collection of queries/connections. A deadline changes HTTP status only;
   // the underlying operation must settle before another probe is started.
   let pending: Promise<unknown> | undefined;
+  let lastFailure: string | undefined;
+  let lastLoggedAt = -Infinity;
   return async (_req, res) => {
     pending ??= Promise.resolve()
       .then(check)
@@ -57,13 +68,26 @@ export function readyHandler(
         pending,
         new Promise((_, reject) => {
           timer = setTimeout(
-            () => reject(new Error('Readiness timeout')),
+            () =>
+              reject(new KafkaDiagnosticError('readiness-timeout', 'timeout')),
             timeoutMs,
           );
         }),
       ]);
+      if (lastFailure) console.info('Readiness restored', { service });
+      lastFailure = undefined;
       res.status(200).json({ status: 'ready', service });
-    } catch {
+    } catch (error) {
+      const diagnostic = kafkaDiagnostics(error);
+      const signature = JSON.stringify(diagnostic);
+      if (
+        signature !== lastFailure ||
+        performance.now() - lastLoggedAt >= 30_000
+      ) {
+        console.error('Readiness check failed', { service, ...diagnostic });
+        lastLoggedAt = performance.now();
+      }
+      lastFailure = signature;
       res.status(503).json({ status: 'unavailable', service });
     } finally {
       clearTimeout(timer);

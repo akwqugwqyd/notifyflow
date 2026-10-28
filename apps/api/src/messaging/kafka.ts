@@ -1,6 +1,12 @@
 import { Kafka, logLevel } from 'kafkajs';
 import type { MessagingConfig } from './config.js';
 import { isDeadLetterEvent, type OutboxPayload } from './event.js';
+import {
+  assertTopicLeaders,
+  KafkaDiagnosticError,
+  kafkaContext,
+  kafkaDiagnostics,
+} from './diagnostics.js';
 
 export function createKafka(
   config: MessagingConfig,
@@ -42,8 +48,11 @@ export function createKafkaPublisher(config: MessagingConfig) {
 }
 export async function ensureMessagingTopics(config: MessagingConfig) {
   const admin = createKafka(config).admin();
+  let stage = 'topic-setup-connect';
+  let failed = false;
   try {
     await admin.connect();
+    stage = 'topic-setup-create';
     await admin.createTopics({
       // KafkaJS 2.2.4's built-in leader wait only retries LEADER_NOT_AVAILABLE.
       // KRaft can also return UNKNOWN_TOPIC_OR_PARTITION just after creation.
@@ -64,37 +73,32 @@ export async function ensureMessagingTopics(config: MessagingConfig) {
       ],
     });
     const topics = [config.topic, config.deadLetterTopic];
+    stage = 'topic-setup-metadata';
     const deadline = performance.now() + 30_000;
     let lastError: unknown;
     for (;;) {
       try {
         const metadata = await admin.fetchTopicMetadata({ topics });
-        if (
-          topics.every((name) => {
-            const topic = metadata.topics.find((entry) => entry.name === name);
-            return (
-              topic &&
-              topic.partitions.length > 0 &&
-              topic.partitions.every(
-                (partition) =>
-                  partition.partitionErrorCode === 0 && partition.leader >= 0,
-              )
-            );
-          })
-        )
-          return;
+        assertTopicLeaders(metadata, topics);
+        console.info('Kafka topic metadata ready', kafkaContext(config));
+        return;
       } catch (error) {
-        if (
-          !(error instanceof Error) ||
-          !('type' in error) ||
-          typeof error.type !== 'string' ||
-          ![
-            'UNKNOWN_TOPIC_OR_PARTITION',
-            'LEADER_NOT_AVAILABLE',
-            'NOT_LEADER_FOR_PARTITION',
-          ].includes(error.type)
-        )
-          throw error;
+        const propagating =
+          error instanceof KafkaDiagnosticError
+            ? [
+                'topic-missing-or-unknown',
+                'leader-unavailable',
+                'unknown',
+              ].includes(error.category)
+            : error instanceof Error &&
+              'type' in error &&
+              typeof error.type === 'string' &&
+              [
+                'UNKNOWN_TOPIC_OR_PARTITION',
+                'LEADER_NOT_AVAILABLE',
+                'NOT_LEADER_FOR_PARTITION',
+              ].includes(error.type);
+        if (!propagating) throw error;
         lastError = error;
       }
       if (performance.now() >= deadline)
@@ -104,7 +108,21 @@ export async function ensureMessagingTopics(config: MessagingConfig) {
         );
       await new Promise<void>((resolve) => setTimeout(resolve, 100));
     }
+  } catch (error) {
+    failed = true;
+    console.error('Kafka topic setup operation failed', {
+      ...kafkaContext(config),
+      stage,
+      ...kafkaDiagnostics(error),
+    });
+    throw error;
   } finally {
-    await admin.disconnect();
+    await admin.disconnect().catch((error: unknown) => {
+      console.error(
+        'Kafka topic setup disconnect failed',
+        kafkaDiagnostics(error),
+      );
+      if (!failed) throw error;
+    });
   }
 }

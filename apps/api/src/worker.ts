@@ -1,5 +1,9 @@
 import { getDatabase, disconnectDatabase } from './database.js';
 import { readMessagingConfig } from './messaging/config.js';
+import {
+  KafkaDiagnosticError,
+  kafkaDiagnostics,
+} from './messaging/diagnostics.js';
 import { startDeliveryWorker } from './messaging/runtime.js';
 import { createResendProvider } from './services/email-provider.js';
 import {
@@ -25,7 +29,9 @@ if (process.send && !process.connected) shutdown();
 let close: Awaited<ReturnType<typeof startDeliveryWorker>> | undefined;
 try {
   health = await startProcessHealth('notifyflow-worker', async () => {
-    if (!close?.isReady()) throw new Error('Worker not joined');
+    if (!close)
+      throw new KafkaDiagnosticError('consumer-startup', 'consumer-not-joined');
+    close.checkReady();
     await checkDatabaseReady(getDatabase());
     await checkKafkaReady(config);
   });
@@ -36,7 +42,10 @@ try {
     createResendProvider(),
     stop.signal,
   );
-  console.info('Notification worker started');
+  if (!stop.signal.aborted)
+    console.info(
+      'Notification worker consumer loop started; readiness requires group membership and dependencies',
+    );
   if (!stop.signal.aborted)
     await Promise.race([
       close.failure,
@@ -44,8 +53,8 @@ try {
         stop.signal.addEventListener('abort', () => resolve(), { once: true }),
       ),
     ]);
-} catch {
-  console.error('Notification worker failed');
+} catch (error) {
+  console.error('Notification worker failed', kafkaDiagnostics(error));
   process.exitCode = 1;
 } finally {
   stop.abort();
