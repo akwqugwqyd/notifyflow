@@ -401,13 +401,66 @@ Set these Kafka service variables manually:
 
 Attach a volume at **`/var/lib/kafka/data`**, before the first start. Use this exact
 path: the base image declares a data volume there, so mounting only its parent
-can leave the actual logs on anonymous storage. The wrapper stores
-both logs and KRaft metadata in `/var/lib/kafka/data`, creates a writable data
-directory, then drops root privileges before running Kafka. It checks stored
-cluster/node identity on restart and refuses a mismatch. It never deletes or
-reformats existing data to resolve identity or corruption errors; a nonempty
-data directory without identity metadata also fails closed. In Railway,
-the wrapper fails if its private hostname or expected volume mount is missing.
+can leave the actual logs on anonymous storage. The mount path remains unchanged.
+The wrapper performs a read-only storage preflight before creating the selected
+broker directory or running the official entrypoint:
+
+| Storage found at the mount                                                                                                         | Action                                                       |
+| ---------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| Empty mount, or only an empty real `lost+found` directory                                                                          | First initialization in `/var/lib/kafka/data/broker-data`    |
+| Empty real `broker-data`, optionally alongside empty `lost+found`                                                                  | First initialization in that empty directory                 |
+| Matching canonical KRaft `meta.properties` at the mount root                                                                       | Keep the existing root layout; no migration or new directory |
+| Matching identity inside `broker-data`, with only optional empty `lost+found` outside it                                           | Reuse `broker-data`                                          |
+| Unknown entries, nonempty `lost+found`, missing/malformed/mismatched identity on nonempty storage, symlinks or conflicting layouts | Refuse startup; operator inspection required                 |
+
+Both logs and KRaft metadata use the selected directory. The legacy root layout
+is preserved so existing brokers never silently switch to an empty log directory.
+New brokers use a subdirectory because Kafka 3.9.1 scans log-directory children as
+topic partitions; leaving `lost+found` inside its log directory can itself prevent
+startup. See the [pinned Kafka log-directory implementation](https://github.com/apache/kafka/blob/3.9.1/core/src/main/scala/kafka/log/LogManager.scala).
+
+The preflight does not delete, move or rewrite anything. It checks matching cluster
+and node identity, rejects duplicate/noncanonical identity fields and checks
+filesystem-inspection errors rather than treating them as an empty directory.
+Only the mount root and selected log-directory ownership are adjusted afterward;
+filesystem recovery directories are untouched. The official Kafka 3.9.1 launcher
+refuses already-formatted storage and continues its normal startup; it does not
+force-format it. No repair, reset or automatic migration is introduced. A legacy
+root mixed with a `broker-data` or `lost+found` directory requires manual review.
+Railway private-DNS and exact-volume-mount guards remain enforced.
+
+### Investigating the nonempty-volume refusal
+
+The original `Nonempty Kafka data has no identity metadata` message only proves
+that the mount contains an entry and lacks a regular root `meta.properties`.
+It does **not** establish that the entry is filesystem metadata. During this
+investigation, read-only Railway inspection confirmed the staging service uses
+the expected Dockerfile and a `kafka-data` volume mounted at `/var/lib/kafka/data`,
+and runtime logs confirmed repeated preflight refusals before Kafka launched.
+The connected tools do not expose the volume filesystem and the local Railway
+CLI is unavailable, so its actual directory contents remain unverified. Empty
+`lost+found` is a supported case, not a confirmed diagnosis for that live volume.
+The dashboard's deployment `SUCCESS` label is not proof the broker is running.
+
+From an already available service shell, collect only a read-only listing:
+
+```sh
+ls -la /var/lib/kafka/data
+find /var/lib/kafka/data -mindepth 1 -maxdepth 2 -print
+```
+
+Do not read notification payloads into logs. If a shell cannot be attached to the
+crashing service, obtain a read-only filesystem inspection through an authorized
+maintenance procedure or Railway support. Do not change the service command,
+deploy a helper, delete/recreate a volume, remove `lost+found`, alter cluster ID,
+run a storage formatter or move data as a shortcut. The conditional fix remains
+fail-closed when the mounted contents do not match a provably safe state.
+
+Run the classifier regression suite with `npm run test:kafka:storage`. It uses
+the pinned Kafka image, read-only test sources and temporary storage, with no
+network or existing-volume access. All declared image volumes are overridden.
+The CI integration job also runs it. Each accepted/refused fixture is checked
+for unchanged file contents, types, ownership and permissions.
 
 The image uses `tini` as PID 1 to forward termination signals and reap exited
 child processes. Kafka itself runs as `appuser` after volume permissions are set.
@@ -580,6 +633,34 @@ retention/lag monitoring, continuous health monitoring, global provider rate
 limiting, per-user identity and safe dead-letter reconciliation remain future
 work. A published event can expire from Kafka before a long-disabled worker
 consumes it; monitor lag versus retention. Health checks do not prove capacity.
+
+## Kafka storage investigation validation (2026-10-28)
+
+Read-only Railway configuration/log inspection verified the expected staging
+Dockerfile and exact persistent mount, and confirmed repeated pre-Kafka guard
+failures. It did not expose the volume directory, so filesystem metadata remains
+a hypothesis for the live failure. No cloud settings or deployments were changed.
+
+| Check                                               | Actual result                                                                                                                                                                |
+| --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Storage classifier in pinned Kafka 3.9.1 image      | All 32 cases passed; every case retained its file bytes, types, permissions and ownership                                                                                    |
+| Fresh mount containing empty `lost+found`           | Broker started using `broker-data`; a synthetic record remained readable after restart and identity checksum was unchanged                                                   |
+| Initialized legacy root                             | Old entrypoint initialized a separate fixture; the new entrypoint restarted it at the same root, retained its record and identity checksum, and created no managed directory |
+| Final guard against actual managed-layout metadata  | Passed read-only against the saved synthetic fixture                                                                                                                         |
+| Kafka Docker build and shell syntax                 | Passed                                                                                                                                                                       |
+| API/frontend unit tests                             | 159 passed; three pre-existing Unix signal cases skipped on Windows                                                                                                          |
+| Type checking, ESLint and API/web production builds | Passed                                                                                                                                                                       |
+
+The first real-broker validation probe timed out despite successful broker
+startup; the local test harness was corrected to wait for Kafka's startup event,
+and the record-preservation checks above then passed. Initial Docker checks also
+auto-created/auto-removed empty test-only anonymous configuration mounts; the
+runner now overrides all image volumes explicitly. No pre-existing Docker or
+Railway volume was attached, reformatted, moved or deleted. Synthetic restart
+fixtures and records remain in ignored `.cache/kafka-storage-validation/` bind
+directories. The checks did not reset PostgreSQL or use the development broker.
+Kafka remains 3.9.1 with the same KRaft listeners, cluster/node identity, volume
+mount and delivery architecture. No commits or pushes were made.
 
 ## Delivery-runtime validation (2026-10-26)
 

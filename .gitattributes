@@ -1,2 +1,3 @@
 # Linux entrypoints must remain executable text after a Windows checkout.
 infra/railway/*.sh text eol=lf
+infra/railway/tests/*.sh text eol=lf
