@@ -27,6 +27,7 @@
     "kafka:test:up": "docker compose --env-file infra/.env -f infra/compose.yml --profile test up -d --wait postgres-test kafka-test",
     "kafka:test:down": "docker compose --env-file infra/.env -f infra/compose.yml --profile test stop kafka-test",
     "test:kafka": "npm run test:kafka --workspace=@notifyflow/api",
+    "test:kafka:storage": "node infra/railway/tests/run-kafka-storage-tests.mjs",
     "admin:setup": "npm run admin:setup --workspace=@notifyflow/api --",
     "build": "npm run build --workspaces --if-present",
     "start": "npm run start --workspace=@notifyflow/api",
