@@ -1,4 +1,3 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
 import { request as httpRequest, type IncomingHttpHeaders } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { existsSync } from 'node:fs';
@@ -30,20 +29,7 @@ export function readWebConfig(env: NodeJS.ProcessEnv = process.env) {
     throw new Error(
       'API_UPSTREAM_URL must be an HTTP(S) origin without credentials',
     );
-  const username = env.STAGING_ACCESS_USERNAME ?? '';
-  const password = env.STAGING_ACCESS_PASSWORD ?? '';
-  // Fail closed for staging; local Vite development is unaffected.
-  if (
-    (env.NODE_ENV === 'production' || username || password) &&
-    (!/^[A-Za-z0-9._-]{1,64}$/.test(username) ||
-      password.length < 24 ||
-      password.length > 256 ||
-      /[\r\n]/.test(password))
-  )
-    throw new Error(
-      'Configure STAGING_ACCESS_USERNAME and a 24..256 character STAGING_ACCESS_PASSWORD',
-    );
-  return { port, host, upstream, username, password };
+  return { port, host, upstream };
 }
 
 const hopHeaders = new Set([
@@ -73,11 +59,6 @@ function forwardedHeaders(original: IncomingHttpHeaders) {
     ),
   );
 }
-function sameSecret(actual: string, expected: string) {
-  const digest = (value: string) => createHash('sha256').update(value).digest();
-  return timingSafeEqual(digest(actual), digest(expected));
-}
-
 export function createWebApp(
   config = readWebConfig(),
   distDirectory = resolve(import.meta.dirname, '../dist'),
@@ -99,40 +80,14 @@ export function createWebApp(
     });
     next();
   });
-  // Only a small, non-sensitive liveness response bypasses the staging gate.
   app.get('/health', (_req, res) =>
     res.json({ status: 'ok', service: 'notifyflow-web' }),
   );
   app.use((req, res, next) => {
-    // External API clients retain organization Bearer authentication.
-    // This exception cannot authenticate an administrator or read the UI.
-    if (
-      /^\/api\/v1(?:\/|$)/.test(req.path) &&
-      /^Bearer nf_[a-f0-9]{64}$/.test(req.get('authorization') ?? '')
-    )
-      return next();
-    if (!config.username) return next();
-    const match = /^Basic ([A-Za-z0-9+/]+={0,2})$/.exec(
-      req.get('authorization') ?? '',
-    );
-    const supplied = match
-      ? Buffer.from(match[1]!, 'base64').toString('utf8')
-      : '';
-    if (!sameSecret(supplied, `${config.username}:${config.password}`)) {
-      res.set(
-        'WWW-Authenticate',
-        'Basic realm="NotifyFlow staging", charset="UTF-8"',
-      );
-      res.status(401).json({ error: { message: 'Staging access required' } });
-      return;
-    }
-    next();
-  });
-  app.use((req, res, next) => {
     if (!/^\/api(?:\/|$)/i.test(req.path)) return next();
     const headers = forwardedHeaders(req.headers);
-    // Basic credentials belong to the web gate, not to the API. Preserve
-    // Bearer keys, session cookies, Origin, CSRF and idempotency headers.
+    // The API accepts organization Bearer keys or administrator session cookies.
+    // Preserve Origin, CSRF and idempotency headers; discard other auth schemes.
     if (req.headers.authorization?.startsWith('Bearer '))
       headers.authorization = req.headers.authorization;
     else delete headers.authorization;

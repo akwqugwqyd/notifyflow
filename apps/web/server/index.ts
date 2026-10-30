@@ -24,7 +24,7 @@ try {
   process.once('SIGTERM', shutdown);
 } catch {
   console.error(
-    'Frontend startup failed. Check build output, PORT, API_UPSTREAM_URL and staging access configuration.',
+    'Frontend startup failed. Check build output, PORT and API_UPSTREAM_URL.',
   );
   process.exitCode = 1;
 }

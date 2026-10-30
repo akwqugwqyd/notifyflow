@@ -32,7 +32,7 @@ separate. Each application service builds from the whole monorepo.
 
 ```mermaid
 flowchart LR
-  Browser[Reviewer browser] -->|HTTPS + staging gate| Web[web: static React + /api gateway]
+  Browser[Reviewer browser] -->|HTTPS + administrator session| Web[web: static React + /api gateway]
   Client[Organization API client] -->|HTTPS + Bearer key| Web
   Web -->|private HTTP| API[api]
   API --> PG[(postgres: PostgreSQL 17)]
@@ -190,8 +190,6 @@ explicit. The programs still read the `PORT` supplied through their environment.
 | `ADMIN_PASSWORD_HASH`     | API                                   | Separate staging administrator's salted scrypt hash                                                |
 | `API_UPSTREAM_URL`        | Web runtime                           | `http://${{api.RAILWAY_PRIVATE_DOMAIN}}:${{api.PORT}}`                                             |
 | `VITE_API_BASE_URL`       | Web build                             | Leave empty: browser uses same-origin `/api`. Optional exact public HTTPS **web** origin, no slash |
-| `STAGING_ACCESS_USERNAME` | Web runtime                           | Reviewer username, 1..64 letters/digits/`.`/`_`/`-`                                                |
-| `STAGING_ACCESS_PASSWORD` | Web runtime                           | Separate randomly generated 24..256 character staging access secret                                |
 | `KAFKA_BROKERS`           | Delivery runtime; API for topic setup | `${{kafka.RAILWAY_PRIVATE_DOMAIN}}:9092`                                                           |
 | `KAFKA_TOPIC`             | Delivery runtime; API for setup       | `notifyflow.notification-delivery.v1`                                                              |
 | `KAFKA_DEAD_LETTER_TOPIC` | Same                                  | `notifyflow.notification-delivery.v1.dead-letter`                                                  |
@@ -248,14 +246,12 @@ configuration visible. Do not apply the Node port to PostgreSQL or Kafka.
 ```dotenv
 RAILWAY_DOCKERFILE_PATH=infra/railway/Dockerfile.web
 API_UPSTREAM_URL=http://${{api.RAILWAY_PRIVATE_DOMAIN}}:${{api.PORT}}
-STAGING_ACCESS_USERNAME=<reviewer-username>
-STAGING_ACCESS_PASSWORD=<separate-random-secret-at-least-24-characters>
 VITE_API_BASE_URL=
 ```
 
 Leaving `VITE_API_BASE_URL` unset also selects same-origin `/api`. Do not set it
 to the internal API address. It is the only application build argument declared
-by the frontend Dockerfile; the gate password and upstream URL stay server-side.
+by the frontend Dockerfile; the upstream URL stays server-side.
 
 **API** (Kafka variables support the separate topic-initialization command):
 
@@ -326,7 +322,7 @@ sleeping for this initial setup. Private HTTP health listeners do not require
 public domains. Confirm the private domains shown in the dashboard match the
 references above before authorizing deployment.
 
-## Administrator, browser gate and CSRF
+## Administrator login and CSRF
 
 Generate a distinct staging administrator locally without replacing local
 credentials or writing an environment file:
@@ -337,25 +333,71 @@ npm.cmd run admin:setup -- --print-hash
 
 This prints a new password and hash once; save them securely and put only the
 hash into the API's `ADMIN_PASSWORD_HASH` Railway variable. Do not paste either
-into Git, screenshots or issue comments. Generate a different random secret for
-`STAGING_ACCESS_PASSWORD` using a password manager. Use the public HTTPS web
+into Git, screenshots or issue comments. Use the public HTTPS web
 origin in `APP_ORIGIN`, never the internal API hostname.
 
-Production `web` refuses to start without staging gate credentials. The browser
-first answers an HTTP Basic challenge, then signs into the existing admin UI.
-Basic credentials are stripped before proxying; the API still validates its own
-password, expiring HttpOnly/Secure/SameSite=Strict cookie, exact Origin and CSRF
-token. Cookies retain `/api` scope. No permissive CORS or `trust proxy=true` was
-added; spoofed forwarding headers are discarded. The API's in-memory login
-limiter sees the gateway's address, so its budget is shared by staging reviewers.
+Opening the public web URL loads the existing React administrator login page
+directly. Enter the administrator password once to access the dashboard. A valid
+existing session opens the dashboard without another login. The SPA and its
+static assets are public; dashboard data and mutations require API authentication.
+There is no HTTP Basic Authentication challenge or separate reviewer credential.
+Production web startup requires `API_UPSTREAM_URL`, not an access username/password.
+Existing unused reviewer variables can be removed manually from the web service;
+the application no longer reads them. No Railway settings are changed by this work.
 
-Only `/health` bypasses the web gate anonymously. Versioned `/api/v1` endpoints
-also accept organization Bearer authentication for external API clients; the
-backend still validates keys, tenant boundaries and administrator-only routes.
-Bearer authentication cannot bypass the gate for the UI or `/api/admin` routes.
-There is no Basic credential logout control; use a separate browser
-profile and close it when done. Admin Sign out still invalidates the app session.
-The staging gate is a shared reviewer restriction, not per-user identity/RBAC.
+The same-origin `/api` gateway connects to the private API; keep the API without
+a public domain or TCP proxy. `VITE_API_BASE_URL` remains empty/unset, and
+`APP_ORIGIN` on the API must be the exact public HTTPS web origin without a
+trailing slash. All administrator protection remains in the API: salted scrypt
+password validation, expiring HttpOnly/Secure/SameSite=Strict session cookies,
+exact Origin and CSRF token checks for authenticated mutations. Cookies retain
+`/api` scope, and Sign out invalidates the stored session.
+
+Anonymous `GET /api/admin/session` returns HTTP 401 with
+`{"error":{"message":"Sign in required"}}`. An incorrect password submitted
+with the correct Origin returns HTTP 401 with
+`{"error":{"message":"Invalid password"}}`. Neither includes a
+`WWW-Authenticate` challenge; the React UI handles these responses. Wrong Origin
+and missing/invalid CSRF remain HTTP 403; repeated failed logins remain HTTP 429.
+No permissive CORS or `trust proxy=true` was added; spoofed forwarding headers
+are discarded. The API's existing in-memory login limiter sees the gateway's
+address, so its budget is shared by staging reviewers. This is still a shared
+administrator account, not per-user identity/RBAC.
+
+Versioned `/api/v1` endpoints retain organization Bearer authentication for
+external clients; the backend validates keys and tenant boundaries. A valid
+organization API key cannot authenticate an administrator or grant access to
+administrator-only routes. The gateway forwards Bearer keys, session cookies,
+Origin, CSRF and idempotency headers, and discards unsupported Authorization
+schemes.
+
+### Single-login validation (2026-10-30)
+
+| Check                                                                              | Actual result                                                                      |
+| ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| API unit/HTTP/process tests, including real authentication through the web gateway | 183 passed, 3 existing Unix-only skips on Windows                                  |
+| React and production web-server tests                                              | 16 passed                                                                          |
+| Isolated PostgreSQL integration tests                                              | 47 passed; no pending migrations                                                   |
+| Type checking, ESLint and API/frontend production builds                           | Passed                                                                             |
+| Compiled production web startup without reviewer credentials                       | Passed; SPA and compiled asset HTTP 200                                            |
+| Compiled proxy to real API authentication routes                                   | Anonymous session and incorrect password HTTP 401, no `WWW-Authenticate` challenge |
+
+The startup check ran `node apps/web/dist-server/index.js` with a minimal
+production environment containing no staging access credentials. Temporary web
+and API listeners were bound to loopback and stopped afterward. Database access
+was explicitly blocked in that startup check; gateway tests used in-memory
+session persistence, while the separate existing PostgreSQL suite verified
+stored sessions, tenant isolation and API keys on its guarded test database.
+No database was reset, no email was sent, and no Docker volume or Railway service
+was changed. Kafka and delivery code were unchanged; their integration suite was
+not rerun for this web authentication change.
+
+The running Railway web service keeps its previous behavior until an authorized
+release of the updated image. Its Dockerfile, start command, port and health path
+are unchanged. Keep the existing administrator hash and correct public HTTPS
+`APP_ORIGIN` on the private API, retain the private upstream on web, and remove
+unused reviewer variables manually if desired. No deployment, commit or push
+was performed by this change.
 
 ## PostgreSQL and safe migrations
 
@@ -520,7 +562,7 @@ broker authentication/TLS review. See [Apache Kafka 3.9 KRaft quick start](https
    `PROCESS_HEALTH_ENABLED=true` and the 45-second draining setting. Wait for its
    private `/ready` probe to pass; it checks both processes, including the worker's
    consumer-group membership and recent heartbeats.
-7. Deploy `web` and connect its HTTPS domain. Verify the gate and admin login,
+7. Deploy `web` and connect its HTTPS domain. Verify the single administrator login,
    then run the staging acceptance checks below.
 
 When switching an existing six-service environment, stop the old standalone
@@ -656,7 +698,7 @@ performed, and the new diagnostics have not yet observed a live Railway failure.
 
 | Service          | Liveness                                  | Dashboard Healthcheck Path / readiness                                                                                                                      |
 | ---------------- | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Web              | `/health`, no gate                        | Set `/health`, timeout 120 s, `PORT=8080`; bundle must exist before startup                                                                                 |
+| Web              | Public `/health`                          | Set `/health`, timeout 120 s, `PORT=8080`; bundle must exist before startup                                                                                 |
 | API              | `/health`, no DB dependency               | Set `/ready`, timeout 120 s, `PORT=8080`; migrated PostgreSQL schema reachable                                                                              |
 | Delivery runtime | `/health` while the supervisor is serving | Set `/ready`, timeout 120 s, `PORT=8080`, `PROCESS_HEALTH_ENABLED=true`; both child probes, migrated database, topic leaders and joined/heartbeating worker |
 | PostgreSQL       | Native `pg_isready` command               | Leave HTTP path unset; run `pg_isready -h 127.0.0.1 -p 5432` inside the database service before API migrations                                              |
@@ -688,16 +730,21 @@ docker build -f infra/railway/Dockerfile.kafka -t notifyflow-kafka:staging-check
 ```
 
 Automated suites use isolated PostgreSQL/Kafka and mocks. The new frontend server
-tests cover gate restrictions, SPA routes, private API proxying, header/cookie
-preservation, Bearer handling and safe upstream failures. Existing retry,
+tests cover anonymous SPA routes, private API proxying, header/cookie
+preservation, Bearer handling and safe upstream failures. API gateway tests use
+the real authentication middleware and scrypt checks with test-only in-memory
+session persistence: anonymous/invalid logins return no browser challenge, valid
+login sets secure cookies, and CSRF, Origin, logout and rate limits still apply.
+Existing PostgreSQL integration tests cover stored sessions and tenant isolation. Existing retry,
 dead-letter, idempotency, tenant and UNKNOWN tests remain in place.
 
 After an authorized staging deployment, verify:
 
-1. `/health` on the public web origin responds, while `/` without reviewer
-   credentials challenges. API, delivery-runtime, Kafka and PostgreSQL have no
-   public domain/TCP proxy.
-2. Sign in through HTTPS. Inspect the session cookie for HttpOnly, Secure,
+1. `/health` responds and `/` loads the administrator login page without a browser
+   authentication popup. In a fresh browser session, `/api/admin/session` returns
+   401 without `WWW-Authenticate`; an incorrect password shows an in-page error.
+   API, delivery-runtime, Kafka and PostgreSQL have no public domain/TCP proxy.
+2. Sign in once through HTTPS and confirm the dashboard opens. Inspect the session cookie for HttpOnly, Secure,
    SameSite=Strict and `/api` scope. Wrong Origin or missing CSRF must return 403.
 3. Create a synthetic organization/template/API key; check tenant isolation and
    key revocation. Keep raw keys only in a password manager/test client.
@@ -863,7 +910,7 @@ migrations to a fresh test database and initialized both topics using only the
 pruned production API image. No new migration was added and no development data
 was reset.
 
-The image check exercised frontend gate/SPA routing, existing admin login,
+The image check exercised frontend/SPA routing, existing admin login,
 Secure/HttpOnly/SameSite cookies, wrong-Origin and invalid-CSRF rejection, API
 keys, statistics, HTTP 202 acceptance, outbox publication, worker consumption and
 persisted attempt results. It intentionally supplied **no Resend credential**;
