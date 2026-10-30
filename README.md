@@ -149,6 +149,21 @@ and worker processes. After building, `npm.cmd run start:delivery` starts the
 combined runtime locally; see [Railway staging](docs/railway-staging.md) for its
 production command, health checks and five-service setup.
 
+The Railway public HTTPS URL opens the same administrator login page directly.
+Enter the administrator password once; a valid session opens the dashboard.
+The production web server serves the SPA and proxies same-origin `/api` requests
+to the private API. It requires no separate reviewer username/password or browser
+authentication popup. The API still enforces salted scrypt passwords, secure
+HttpOnly/SameSite cookies, CSRF, Origin checks and login rate limits. Organization
+isolation and API key authentication are unchanged.
+
+For staging, keep `VITE_API_BASE_URL` empty/unset, set the web service's runtime
+`API_UPSTREAM_URL` to the private API origin, and set the API's `APP_ORIGIN` to the
+exact public HTTPS frontend origin and `ADMIN_PASSWORD_HASH` to the staging
+scrypt hash. Keep the API private. The web start command from the repository root
+is `node apps/web/dist-server/index.js` after building (`npm.cmd run start:web`
+also works). See the [staging guide](docs/railway-staging.md) for dashboard settings.
+
 ## Email provider setup
 
 1. Create a Resend account and API key.

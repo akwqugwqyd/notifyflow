@@ -7,10 +7,6 @@ import request from 'supertest';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { createWebApp, readWebConfig } from '../server/app.js';
 
-const access = {
-  username: 'staging-reviewer',
-  password: 'mock-staging-password-not-a-real-secret',
-};
 let directory: string;
 let upstream: Server | undefined;
 beforeEach(() => {
@@ -38,45 +34,31 @@ afterEach(async () => {
 });
 const app = (url = 'http://127.0.0.1:1') =>
   createWebApp(
-    { ...readWebConfig({ API_UPSTREAM_URL: url }), ...access },
+    readWebConfig({ NODE_ENV: 'production', API_UPSTREAM_URL: url }),
     directory,
   );
 
-it('requires staging credentials for the shell, assets, and admin API but exposes only a small health response', async () => {
+it('serves the public SPA and assets without an authentication challenge while denying missing files and dotfiles', async () => {
   const gateway = app();
-  for (const path of [
-    '/',
-    '/notifications/id',
-    '/assets/app.js',
-    '/api/admin/session',
-  ])
-    await request(gateway)
-      .get(path)
-      .expect('WWW-Authenticate', /NotifyFlow staging/)
-      .expect(401);
+  for (const path of ['/', '/notifications/id', '/assets/app.js']) {
+    const response = await request(gateway).get(path).expect(200);
+    expect(response.headers['www-authenticate']).toBeUndefined();
+    expect(response.headers['x-frame-options']).toBe('DENY');
+    expect(response.headers['x-content-type-options']).toBe('nosniff');
+  }
   await request(gateway)
     .get('/health')
     .expect(200, { status: 'ok', service: 'notifyflow-web' });
-  await request(gateway)
-    .get('/')
-    .auth(access.username, 'incorrect')
-    .expect(401);
+  await request(gateway).get('/').auth('unused', 'incorrect').expect(200);
   await request(gateway)
     .get('/notifications/id')
-    .auth(access.username, access.password)
     .expect(200)
     .expect(/NotifyFlow test shell/);
-  await request(gateway)
-    .get('/assets/missing.js')
-    .auth(access.username, access.password)
-    .expect(404);
-  await request(gateway)
-    .get('/.env')
-    .auth(access.username, access.password)
-    .expect(404);
+  await request(gateway).get('/assets/missing.js').expect(404);
+  await request(gateway).get('/.env').expect(404);
 });
 
-it('proxies exact API paths, methods, body, origin, CSRF, cookies and idempotency without leaking staging credentials', async () => {
+it('proxies exact API paths, methods, body, origin, CSRF, cookies and idempotency while discarding unsupported authorization', async () => {
   upstream = createServer(async (req, res) => {
     let body = '';
     for await (const chunk of req) body += String(chunk);
@@ -103,7 +85,7 @@ it('proxies exact API paths, methods, body, origin, CSRF, cookies and idempotenc
     throw new Error('Test server address missing');
   const response = await request(app(`http://127.0.0.1:${address.port}`))
     .post('/api/admin/login?synthetic=1')
-    .auth(access.username, access.password)
+    .auth('unsupported', 'never-forward')
     .set('Origin', 'https://staging.example.invalid')
     .set('X-CSRF-Token', 'synthetic-csrf')
     .set('Idempotency-Key', 'synthetic-key')
@@ -152,35 +134,20 @@ it('forwards Bearer authentication on versioned API endpoints and never downgrad
     .get('/api/v1/stats')
     .set('Authorization', key)
     .expect(200, { authorization: key });
-  await request(gateway)
-    .get('/api/admin/session')
-    .set('Authorization', key)
-    .expect(401);
-  await request(gateway).get('/').set('Authorization', key).expect(401);
+  await request(gateway).get('/').set('Authorization', key).expect(200);
 });
 
 it('returns a safe gateway error when the private API is unavailable', async () => {
-  const response = await request(app())
-    .get('/api/admin/session')
-    .auth(access.username, access.password)
-    .expect(502);
+  const response = await request(app()).get('/api/admin/session').expect(502);
   expect(response.body).toEqual({
     error: { message: 'API temporarily unavailable' },
   });
 });
 
-it('fails closed for production without staging access and rejects credential-bearing upstream URLs', () => {
+it('accepts production configuration with only a private upstream and still rejects unsafe or missing upstreams', () => {
   expect(() =>
     readWebConfig({
       NODE_ENV: 'production',
-      API_UPSTREAM_URL: 'http://api.railway.internal:8080',
-    }),
-  ).toThrow('STAGING_ACCESS');
-  expect(() =>
-    readWebConfig({
-      NODE_ENV: 'production',
-      STAGING_ACCESS_USERNAME: access.username,
-      STAGING_ACCESS_PASSWORD: access.password,
     }),
   ).toThrow('API_UPSTREAM_URL');
   expect(() =>
@@ -192,8 +159,6 @@ it('fails closed for production without staging access and rejects credential-be
   expect(
     readWebConfig({
       NODE_ENV: 'production',
-      STAGING_ACCESS_USERNAME: access.username,
-      STAGING_ACCESS_PASSWORD: access.password,
       API_UPSTREAM_URL: 'http://api.railway.internal:8080',
       PORT: '8080',
     }),
