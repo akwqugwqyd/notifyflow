@@ -52,7 +52,6 @@ export function Organizations() {
     <>
       <div className="page-heading">
         <div>
-          <p className="eyebrow">A SPACE FOR EVERY BUSINESS</p>
           <h1>Organizations</h1>
           <p className="muted">
             Keep each organization’s messages, templates, and credentials
@@ -67,9 +66,6 @@ export function Organizations() {
       <div className="management-grid">
         <div>
           <section className="card creation-panel">
-            <span className="creation-icon tone-indigo">
-              <Icon name="organization" size={25} />
-            </span>
             <h2>Create organization</h2>
             <p className="muted small">
               Give your next workspace a name. Its notification data will stay
@@ -231,7 +227,6 @@ export function ApiKeys() {
     <>
       <div className="page-heading">
         <div>
-          <p className="eyebrow">BUILT TO CONNECT</p>
           <h1>API keys</h1>
           <p className="muted">
             Connect your applications with credentials scoped to{' '}
@@ -246,9 +241,6 @@ export function ApiKeys() {
       <div className="management-grid">
         <div>
           <section className="card creation-panel">
-            <span className="creation-icon tone-violet">
-              <Icon name="key" size={25} />
-            </span>
             <h2>Generate API key</h2>
             <p className="muted small">
               Name your key so you can recognize the application that uses it.
@@ -307,7 +299,7 @@ export function ApiKeys() {
             </div>
             {data && <span className="count-pill">{data.length}</span>}
           </div>
-          {loading && <LoadingState>Loading API keys…</LoadingState>}
+          {loading && !data && <LoadingState>Loading API keys…</LoadingState>}
           {data && !data.length && (
             <EmptyState title="Ready for your first integration" icon="key">
               <p>Generate an API key to connect your application.</p>
@@ -328,7 +320,6 @@ export function ApiKeys() {
                     <span
                       className={`key-status ${key.revokedAt ? 'revoked' : ''}`}
                     >
-                      <span />
                       {key.revokedAt ? 'Revoked' : 'Active'}
                     </span>
                   </div>
@@ -407,7 +398,6 @@ export function Templates() {
     <>
       <div className="page-heading">
         <div>
-          <p className="eyebrow">WRITE ONCE. SEND WITH CONFIDENCE.</p>
           <h1>Email templates</h1>
           <p className="muted">
             A thoughtful starting point for the messages you send again and
@@ -474,7 +464,7 @@ export function Templates() {
               Compose an email <Icon name="arrowUpRight" size={16} />
             </Link>
           </div>
-          {loading && <LoadingState>Loading templates…</LoadingState>}
+          {loading && !data && <LoadingState>Loading templates…</LoadingState>}
           {data && !data.length && (
             <div className="card">
               <EmptyState
@@ -494,7 +484,7 @@ export function Templates() {
                   </span>
                   <span className="channel-label">
                     <Icon name="mail" size={13} />
-                    EMAIL
+                    Email
                   </span>
                 </div>
                 <h3>{template.name}</h3>

@@ -1,6 +1,7 @@
 import type { SVGProps } from 'react';
 
 const paths = {
+  panel: 'M3 3h18v18H3z M9 3v18 M5 7h2 M5 11h2',
   overview: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
   send: 'm22 2-7 20-4-9-9-4 20-7Z M22 2 11 13',
   history: 'M3 11a9 9 0 1 1 2.8 7 M3 4v7h7 M12 7v5l3 2',

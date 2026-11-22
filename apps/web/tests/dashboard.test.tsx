@@ -71,6 +71,8 @@ beforeEach(() => {
         data: [notification],
         pagination: { page: 1, limit: 10, total: 1, totalPages: 1 },
       });
+    if (path === '/api/v1/notifications/notification-1')
+      return json({ data: notification });
     return json({ error: { message: 'Not found' } }, 404);
   });
 });
@@ -111,6 +113,47 @@ const mount = (path = '/') =>
   );
 
 describe('dashboard connected through the centralized API client', () => {
+  it('opens the public landing page and leads into administrator sign-in', async () => {
+    loggedIn = false;
+    mount();
+    expect(
+      await screen.findByRole('heading', {
+        name: /Every notification.*Every delivery attempt/,
+      }),
+    ).toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('link', { name: 'Open the console' }));
+    expect(await screen.findByLabelText('Admin password')).toBeInTheDocument();
+    expect(
+      screen.queryByRole('heading', { name: 'Overview' }),
+    ).not.toBeInTheDocument();
+  });
+  it('collapses navigation while keeping every destination accessible', async () => {
+    mount();
+    await screen.findByText('27');
+    const user = userEvent.setup();
+    const collapse = screen.getByRole('button', {
+      name: 'Collapse navigation',
+    });
+    await user.click(collapse);
+    expect(
+      screen.getByRole('button', { name: 'Expand navigation' }),
+    ).toHaveAttribute('aria-expanded', 'false');
+    const navigation = screen.getByRole('navigation', {
+      name: 'Main navigation',
+    });
+    await user.click(within(navigation).getByRole('link', { name: 'History' }));
+    expect(
+      await screen.findByRole('heading', { name: 'Notification history' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Expand navigation' }),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Expand navigation' }));
+    expect(
+      screen.getByRole('button', { name: 'Collapse navigation' }),
+    ).toHaveAttribute('aria-expanded', 'true');
+  });
   it('protects pages until sign-in and sends the password only to the login endpoint', async () => {
     loggedIn = false;
     mount('/api-keys');
@@ -193,6 +236,38 @@ describe('dashboard connected through the centralized API client', () => {
     );
     expect(screen.getByRole('button', { name: 'Next' })).toBeDisabled();
   });
+  it('reuses the idempotency key after a failed request and changes it only when content changes', async () => {
+    mount('/send');
+    const user = userEvent.setup();
+    await screen.findByLabelText('Recipient email');
+    await user.type(
+      screen.getByLabelText('Recipient email'),
+      'person@example.com',
+    );
+    await user.type(screen.getByLabelText('Subject'), 'Welcome');
+    await user.type(screen.getByLabelText('Message'), 'Hello');
+    serverError = true;
+    await user.click(screen.getByRole('button', { name: 'Send notification' }));
+    await screen.findByRole('alert');
+    serverError = false;
+    await user.click(screen.getByRole('button', { name: 'Send notification' }));
+    await screen.findByText('Notification accepted; delivery is queued.');
+    await user.type(screen.getByLabelText('Subject'), ' again');
+    await user.click(screen.getByRole('button', { name: 'Send notification' }));
+    await screen.findByText('Notification accepted; delivery is queued.');
+    const keys = fetcher.mock.calls
+      .filter(
+        ([url, options]) =>
+          url === '/api/v1/notifications' && options?.method === 'POST',
+      )
+      .map(
+        ([, options]) =>
+          (options?.headers as Record<string, string>)['Idempotency-Key'],
+      );
+    expect(keys).toHaveLength(3);
+    expect(keys[0]).toBe(keys[1]);
+    expect(keys[2]).not.toBe(keys[1]);
+  });
   it('keeps polling an unchanged queued status and stops after delivery', async () => {
     const fallback = fetcher.getMockImplementation()!;
     let reads = 0;
@@ -211,9 +286,9 @@ describe('dashboard connected through the centralized API client', () => {
       );
     });
     mount('/notifications/notification-1');
-    expect(await screen.findByText('PENDING')).toBeInTheDocument();
+    expect(await screen.findByText('Pending')).toBeInTheDocument();
     expect(
-      await screen.findByText('SENT', {}, { timeout: 6_000 }),
+      await screen.findByText('Sent', {}, { timeout: 6_000 }),
     ).toBeInTheDocument();
     await new Promise((resolve) => setTimeout(resolve, 2_200));
     expect(reads).toBe(3);
@@ -294,5 +369,124 @@ describe('dashboard connected through the centralized API client', () => {
     expect(
       await screen.findByRole('heading', { name: 'Welcome to NotifyFlow' }),
     ).toBeInTheDocument();
+  });
+  it('returns from details to the same history filters and page', async () => {
+    const fallback = fetcher.getMockImplementation()!;
+    fetcher.mockImplementation(async (url, options) =>
+      String(url).startsWith('/api/v1/notifications?')
+        ? Response.json({
+            data: [notification],
+            pagination: { page: 2, limit: 10, total: 21, totalPages: 3 },
+          })
+        : fallback(url, options),
+    );
+    mount('/notifications?page=2&status=FAILED&channel=EMAIL');
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('link', { name: 'Welcome' }));
+    await screen.findByRole('heading', { name: 'Delivery outcome' });
+    await user.click(
+      screen.getByRole('link', { name: 'Notification history' }),
+    );
+    expect(await screen.findByLabelText('Status')).toHaveValue('FAILED');
+    expect(screen.getByLabelText('Channel')).toHaveValue('EMAIL');
+    expect(await screen.findByText(/Page 2 of 3/)).toBeInTheDocument();
+    expect(
+      fetcher.mock.calls.some(([url]) =>
+        String(url).includes('page=2&limit=10&status=FAILED&channel=EMAIL'),
+      ),
+    ).toBe(true);
+  });
+  it('retains visible history during a refresh failure and recovers with Refresh', async () => {
+    mount('/notifications');
+    const user = userEvent.setup();
+    await screen.findByText('person@example.com');
+    let fail!: (value: Response) => void;
+    fetcher.mockImplementationOnce(
+      () =>
+        new Promise<Response>((resolve) => {
+          fail = resolve;
+        }),
+    );
+    await user.click(screen.getByRole('button', { name: 'Refresh' }));
+    expect(screen.getByText('person@example.com')).toBeInTheDocument();
+    expect(screen.getByText('Refreshing notifications…')).toBeInTheDocument();
+    fail(
+      Response.json(
+        { error: { message: 'Temporarily unavailable' } },
+        { status: 503 },
+      ),
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Temporarily unavailable',
+    );
+    expect(screen.getByText('person@example.com')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Refresh' }));
+    await waitFor(() =>
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument(),
+    );
+  });
+  it('puts UNKNOWN reconciliation and provider diagnosis ahead of message content', async () => {
+    const fallback = fetcher.getMockImplementation()!;
+    fetcher.mockImplementation(async (url, options) =>
+      String(url) === '/api/v1/notifications/notification-1'
+        ? Response.json({
+            data: {
+              ...notification,
+              status: 'UNKNOWN',
+              attempts: [
+                {
+                  id: 'attempt-1',
+                  attemptNumber: 1,
+                  provider: 'smtp',
+                  status: 'UNKNOWN',
+                  startedAt: notification.createdAt,
+                  finishedAt: notification.updatedAt,
+                  providerMessageId: 'provider-1',
+                  providerResponse: { diagnostic: 'timeout' },
+                  errorCode: 'PROVIDER_TIMEOUT',
+                  errorMessage: 'Provider response was ambiguous.',
+                },
+              ],
+            },
+          })
+        : fallback(url, options),
+    );
+    mount('/notifications/notification-1');
+    const outcome = await screen.findByRole('region', {
+      name: 'Delivery outcome',
+    });
+    expect(within(outcome).getByRole('alert')).toHaveTextContent(
+      'resending may send another email',
+    );
+    expect(within(outcome).getByText('PROVIDER_TIMEOUT')).toBeInTheDocument();
+    const message = screen.getByRole('region', { name: 'Message content' });
+    expect(
+      outcome.compareDocumentPosition(message) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(screen.getByText(/"diagnostic": "timeout"/)).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: /resend/i }),
+    ).not.toBeInTheDocument();
+  });
+  it('offers filter recovery when a filtered history is empty', async () => {
+    const fallback = fetcher.getMockImplementation()!;
+    fetcher.mockImplementation(async (url, options) =>
+      String(url).startsWith('/api/v1/notifications?')
+        ? Response.json({
+            data: [],
+            pagination: { page: 1, limit: 10, total: 0, totalPages: 0 },
+          })
+        : fallback(url, options),
+    );
+    mount('/notifications?status=FAILED');
+    expect(
+      await screen.findByRole('heading', { name: 'No matching notifications' }),
+    ).toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(
+      screen.getAllByRole('button', { name: 'Clear filters' }).at(-1)!,
+    );
+    expect(screen.getByLabelText('Status')).toHaveValue('');
   });
 });

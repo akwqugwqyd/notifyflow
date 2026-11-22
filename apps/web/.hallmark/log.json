@@ -1,0 +1,40 @@
+[
+ {
+  "mode": "redesign",
+  "depth": "full",
+  "implementation": "incremental within existing components",
+  "scope": "app",
+  "shape": "app screen",
+  "theme": "brand",
+  "axes": [
+   "light neutral",
+   "system sans",
+   "indigo"
+  ],
+  "hero": "none (app scope)",
+  "nav": "compact dark sidebar and native mobile disclosure",
+  "footer": "provider acceptance caveat",
+  "imagery": "none",
+  "photos": [],
+  "entry": "src/App.tsx",
+  "fingerprint": {
+   "structure": "operations console",
+   "alignment": "left",
+   "density": "compact",
+   "navigation": "sidebar and disclosure",
+   "material": "live records",
+   "action": "contextual header"
+  },
+  "sections": [
+   "overview",
+   "history",
+   "details",
+   "composer",
+   "login"
+  ],
+  "signature": "outcome-first notification records",
+  "waived": [],
+  "prompt": "Incrementally redesign NotifyFlow as a light notification operations console while preserving routes and API integration.",
+  "date": "2026-10-31"
+ }
+]
