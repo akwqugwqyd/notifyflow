@@ -96,7 +96,7 @@ test('local administrator completes the notification workflow in a browser', asy
     await expect(
       page.getByRole('heading', { name: /Attempt 1/ }),
     ).toBeVisible();
-    await expect(page.getByText('SENT', { exact: true })).toHaveCount(2);
+    await expect(page.getByText('Sent', { exact: true })).toHaveCount(2);
     await page.getByRole('link', { name: 'Overview', exact: true }).click();
     await expect(
       page
