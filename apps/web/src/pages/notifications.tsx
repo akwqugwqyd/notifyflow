@@ -1,5 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import {
+  Link,
+  useLocation,
+  useParams,
+  useSearchParams,
+} from 'react-router-dom';
 import {
   api,
   type CreateNotificationRequest,
@@ -17,58 +22,16 @@ import {
   NotificationTable,
   StatusBadge,
 } from '../components';
-import { Icon, type IconName } from '../icons';
+import { Icon } from '../icons';
 import { useRemote } from '../use-remote';
 
-const statDefinitions: {
-  key: keyof Stats;
-  label: string;
-  icon: IconName;
-  tone: string;
-  note: string;
-}[] = [
-  {
-    key: 'total',
-    label: 'Total notifications',
-    icon: 'bell',
-    tone: 'indigo',
-    note: 'Across your organization',
-  },
-  {
-    key: 'sent',
-    label: 'Sent',
-    icon: 'checkCircle',
-    tone: 'green',
-    note: 'Accepted by provider',
-  },
-  {
-    key: 'failed',
-    label: 'Failed',
-    icon: 'alert',
-    tone: 'red',
-    note: 'Review delivery attempts',
-  },
-  {
-    key: 'unknown',
-    label: 'Unknown',
-    icon: 'alert',
-    tone: 'amber',
-    note: 'Manual reconciliation required',
-  },
-  {
-    key: 'pending',
-    label: 'Pending',
-    icon: 'clock',
-    tone: 'amber',
-    note: 'Awaiting processing',
-  },
-  {
-    key: 'processing',
-    label: 'Processing',
-    icon: 'activity',
-    tone: 'violet',
-    note: 'Delivery in progress',
-  },
+const statDefinitions: { key: keyof Stats; label: string; note: string }[] = [
+  { key: 'failed', label: 'Failed', note: 'Review attempts' },
+  { key: 'unknown', label: 'Unknown', note: 'Reconcile manually' },
+  { key: 'pending', label: 'Pending', note: 'Queued or retry scheduled' },
+  { key: 'processing', label: 'Processing', note: 'Delivery in progress' },
+  { key: 'total', label: 'Total notifications', note: 'All time' },
+  { key: 'sent', label: 'Sent', note: 'Accepted by provider' },
 ];
 
 export function Dashboard() {
@@ -89,145 +52,88 @@ export function Dashboard() {
     <>
       <div className="page-heading">
         <div>
-          <p className="eyebrow">
-            <span />
-            YOUR NOTIFICATION WORKSPACE
-          </p>
           <h1>Overview</h1>
           <p className="muted">
-            Every message, a little more clarity. Here’s what’s happening in{' '}
-            {organization?.name ?? 'your workspace'}.
+            Notification operations for{' '}
+            {organization?.name ?? 'your organization'}.
           </p>
         </div>
         <Link className="button" to="/send">
-          <Icon name="plus" size={18} />
+          <Icon name="plus" size={20} />
           Create notification
         </Link>
       </div>
       <ErrorMessage error={error} />
-      {loading && <LoadingState>Loading dashboard…</LoadingState>}
+      {loading && !data && <LoadingState>Loading dashboard…</LoadingState>}
       {data && (
         <>
-          <div className="stats-grid">
+          <dl className="stats-grid" aria-label="Notification summary">
             {statDefinitions.map((stat) => (
-              <section className={`stat tone-${stat.tone}`} key={stat.key}>
-                <div className="stat-top">
-                  <span className="stat-icon">
-                    <Icon name={stat.icon} size={20} />
-                  </span>
-                  <span className="stat-marker" />
-                </div>
-                <p>{stat.label}</p>
-                <strong>{data.stats[stat.key]}</strong>
-                <span className="stat-note">{stat.note}</span>
-              </section>
+              <div className={`stat stat-${stat.key}`} key={stat.key}>
+                <dt>{stat.label}</dt>
+                <dd>
+                  {data.stats[stat.key]}
+                  <span className="stat-note">{stat.note}</span>
+                </dd>
+              </div>
             ))}
+          </dl>
+          <div className="summary-note">
+            <p>
+              <strong>
+                {data.stats.total
+                  ? Math.round((data.stats.sent / data.stats.total) * 100)
+                  : 0}
+                %
+              </strong>{' '}
+              accepted by provider
+            </p>
+            <span>Provider acceptance does not confirm inbox delivery.</span>
           </div>
-          <div className="overview-grid">
-            <section className="card activity-card">
-              <div className="section-heading">
-                <div>
-                  <h2>Recent activity</h2>
-                  <p className="muted small">
-                    The latest messages and where they stand.
-                  </p>
-                </div>
-                <button className="secondary compact" onClick={reload}>
-                  <Icon name="refresh" size={16} />
-                  Refresh
-                </button>
-              </div>
-              <NotificationTable items={data.recent} />
-              <div className="card-bottom">
-                <Link className="text-link" to="/notifications">
-                  View all notifications <Icon name="arrow" size={16} />
-                </Link>
-                <span>Latest {data.recent.length} messages</span>
-              </div>
-            </section>
-            <section className="card distribution-card">
-              <div className="section-heading">
-                <div>
-                  <h2>Delivery snapshot</h2>
-                  <p className="muted small">All-time status distribution</p>
-                </div>
-                <Icon className="muted-icon" name="activity" size={19} />
-              </div>
-              <div className="acceptance-rate">
-                <strong>
-                  {data.stats.total
-                    ? Math.round((data.stats.sent / data.stats.total) * 100)
-                    : 0}
-                  <span>%</span>
-                </strong>
-                <span>accepted by provider</span>
-              </div>
-              <div
-                className="distribution-bar"
-                role="img"
-                aria-label={`Notification distribution: ${data.stats.sent} sent, ${data.stats.failed} failed, ${data.stats.unknown} unknown, ${data.stats.pending} pending, ${data.stats.processing} processing`}
-              >
-                {statDefinitions.slice(1).map((stat) => (
-                  <span
-                    key={stat.key}
-                    className={`segment-${stat.tone}`}
-                    style={{
-                      width: `${data.stats.total ? (data.stats[stat.key] / data.stats.total) * 100 : 0}%`,
-                    }}
-                  />
-                ))}
-              </div>
-              <div className="distribution-legend">
-                {statDefinitions.slice(1).map((stat) => (
-                  <div key={stat.key}>
-                    <span>
-                      <i className={`legend-dot segment-${stat.tone}`} />
-                      {stat.label}
-                    </span>
-                    <span>{data.stats[stat.key]} notifications</span>
-                  </div>
-                ))}
-              </div>
-              <p className="snapshot-note">
-                <Icon name="info" size={15} />
-                Provider acceptance does not confirm inbox delivery.
-              </p>
-            </section>
-          </div>
-          <section className="quick-actions" aria-label="Workspace shortcuts">
-            <Link to="/send">
-              <span className="quick-icon tone-indigo">
-                <Icon name="send" size={20} />
-              </span>
-              <span>
-                <strong>A message worth sending</strong>
-                <small>Compose your next transactional email.</small>
-              </span>
-              <Icon name="arrowUpRight" size={18} />
-            </Link>
-            <Link to="/templates">
-              <span className="quick-icon tone-violet">
-                <Icon name="template" size={20} />
-              </span>
-              <span>
-                <strong>Start with a template</strong>
-                <small>Keep your communication consistent.</small>
-              </span>
-              <Icon name="arrowUpRight" size={18} />
-            </Link>
-            <Link to="/api-keys">
-              <span className="quick-icon tone-green">
-                <Icon name="key" size={20} />
-              </span>
-              <span>
-                <strong>Connect your application</strong>
-                <small>Manage your organization’s API keys.</small>
-              </span>
-              <Icon name="arrowUpRight" size={18} />
-            </Link>
-          </section>
         </>
       )}
+      <section className="card activity-card" aria-labelledby="activity-title">
+        <div className="section-heading">
+          <div>
+            <h2 id="activity-title">Recent activity</h2>
+            <p className="muted small">Latest messages, newest first.</p>
+          </div>
+          <button
+            className="secondary compact"
+            onClick={reload}
+            disabled={loading}
+          >
+            <Icon name="refresh" size={16} />
+            Refresh
+          </button>
+        </div>
+        <div className="refresh-status" role="status">
+          {loading && data
+            ? 'Refreshing activity…'
+            : error && data
+              ? 'Showing the last loaded activity.'
+              : ''}
+        </div>
+        {data && <NotificationTable items={data.recent} />}
+        {!data && !loading && (
+          <p className="loading-state">
+            {organization
+              ? 'Activity is unavailable. Use Refresh to try again.'
+              : 'Choose an organization to view recent activity.'}
+          </p>
+        )}
+        <div className="card-bottom">
+          <Link className="text-link" to="/notifications">
+            View all notifications
+          </Link>
+          {data && <span>Latest {data.recent.length} messages</span>}
+        </div>
+      </section>
+      <nav className="quick-actions" aria-label="Workspace shortcuts">
+        <Link to="/send">Compose an email</Link>
+        <Link to="/templates">Email templates</Link>
+        <Link to="/api-keys">Manage API keys</Link>
+      </nav>
     </>
   );
 }
@@ -242,10 +148,12 @@ export function SendNotification() {
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState<Notification | null>(null);
   const key = useRef(crypto.randomUUID());
+  const contentInvalid = error === 'Subject and message cannot be blank.';
   const {
     data: templates,
     error: templateError,
     loading: templatesLoading,
+    reload: reloadTemplates,
   } = useRemote(organization?.id ?? '', async () =>
     organization
       ? (
@@ -293,32 +201,38 @@ export function SendNotification() {
     <>
       <div className="page-heading">
         <div>
-          <p className="eyebrow">COMPOSE & DELIVER</p>
           <h1>Send notification</h1>
-          <p className="muted">
-            Make the next message count. Compose an email for your recipient.
-          </p>
+          <p className="muted">Compose a plain text email for one recipient.</p>
         </div>
-        <span className="channel-label channel-header">
-          <Icon name="mail" size={16} />
-          Email notification
-        </span>
+        <button
+          form="notification-form"
+          type="submit"
+          disabled={!organization || busy || !!sent}
+        >
+          <Icon name={sent ? 'check' : 'send'} size={20} />
+          {busy ? 'Sending…' : sent ? 'Request recorded' : 'Send notification'}
+        </button>
       </div>
       <div className="composer-grid">
         <section className="card composer-card">
           <div className="section-heading">
-            <div>
-              <h2>Message details</h2>
-              <p className="muted small">
-                Choose a template or make it your own.
-              </p>
-            </div>
-            <span className="section-icon">
-              <Icon name="send" size={20} />
+            <h2>Message details</h2>
+            <span className="muted small">
+              Recipient, subject and message are required.
             </span>
           </div>
           <ErrorMessage error={templateError} />
-          <form onSubmit={submit}>
+          {templateError && (
+            <button
+              type="button"
+              className="secondary"
+              onClick={reloadTemplates}
+              disabled={templatesLoading}
+            >
+              Reload templates
+            </button>
+          )}
+          <form id="notification-form" onSubmit={submit} aria-busy={busy}>
             <fieldset disabled={!organization || busy}>
               <label htmlFor="notification-recipient">Recipient email</label>
               <div className="input-wrap">
@@ -369,6 +283,10 @@ export function SendNotification() {
               <label htmlFor="notification-subject">Subject</label>
               <input
                 id="notification-subject"
+                aria-describedby={error ? 'send-error' : undefined}
+                aria-invalid={
+                  contentInvalid && !subject.trim() ? true : undefined
+                }
                 required
                 maxLength={255}
                 value={subject}
@@ -376,7 +294,7 @@ export function SendNotification() {
                   setSubject(event.target.value);
                   changed();
                 }}
-                placeholder="Give your message a clear subject"
+                placeholder="Email subject"
               />
               <div className="field-label-row">
                 <label htmlFor="notification-message">Message</label>
@@ -384,40 +302,40 @@ export function SendNotification() {
               </div>
               <textarea
                 id="notification-message"
+                aria-describedby={error ? 'send-error' : undefined}
+                aria-invalid={
+                  contentInvalid && !message.trim() ? true : undefined
+                }
                 required
                 maxLength={10000}
-                rows={9}
+                rows={5}
                 value={message}
                 onChange={(event) => {
                   setMessage(event.target.value);
                   changed();
                 }}
-                placeholder="Write something your recipient will appreciate…"
+                placeholder="Email message"
               />
-              <ErrorMessage error={error} />
+              <ErrorMessage error={error} id="send-error" />
               <div className="form-actions">
                 <span>
                   <Icon name="lock" size={14} />
                   Plain text email
                 </span>
-                <button disabled={busy || !!sent}>
-                  <Icon name={sent ? 'check' : 'send'} size={17} />
-                  {busy
-                    ? 'Sending…'
-                    : sent
-                      ? 'Request recorded'
-                      : 'Send notification'}
-                </button>
               </div>
             </fieldset>
           </form>
           {sent && (
             <div
-              className={`notice result-notice ${sent.status === 'FAILED' ? 'error' : 'success'}`}
+              className={`notice result-notice ${sent.status === 'FAILED' ? 'error' : sent.status === 'UNKNOWN' ? 'unknown' : 'success'}`}
               role="status"
             >
               <Icon
-                name={sent.status === 'FAILED' ? 'alert' : 'checkCircle'}
+                name={
+                  sent.status === 'FAILED' || sent.status === 'UNKNOWN'
+                    ? 'alert'
+                    : 'checkCircle'
+                }
                 size={21}
               />
               <div>
@@ -437,7 +355,7 @@ export function SendNotification() {
                   <p>{sent.attempts.at(-1)!.errorMessage}</p>
                 )}
                 <Link to={`/notifications/${sent.id}`}>
-                  View notification and delivery attempts →
+                  View notification and delivery attempts
                 </Link>
               </div>
             </div>
@@ -454,9 +372,6 @@ export function SendNotification() {
             </div>
             <div className="email-preview">
               <div className="email-preview-header">
-                <span className="email-avatar">
-                  <Icon name="mail" size={22} />
-                </span>
                 <div>
                   <strong>{organization?.name ?? 'Your organization'}</strong>
                   <p>To: {recipient || 'your recipient'}</p>
@@ -471,18 +386,17 @@ export function SendNotification() {
             </div>
           </section>
           <div className="delivery-tip">
-            <span className="tip-icon">
-              <Icon name="info" size={20} />
-            </span>
             <div>
-              <h3>A little delivery clarity</h3>
+              <h3>Delivery behavior</h3>
               <p>
                 After sending, open the notification to see its status and
                 delivery attempt. A SENT status means the provider accepted your
                 email.
               </p>
               <p>
-                Failed requests are recorded. There are no automatic retries.
+                Confirmed transient failures may retry within the attempt limit.
+                An unknown outcome requires manual reconciliation; do not
+                blindly resend.
               </p>
             </div>
           </div>
@@ -494,15 +408,36 @@ export function SendNotification() {
 
 export function History() {
   const { organization } = useWorkspace();
-  const [status, setStatus] = useState('');
-  const [channel, setChannel] = useState('');
-  const [page, setPage] = useState(1);
+  const [search, setSearch] = useSearchParams();
+  const statuses = ['PENDING', 'PROCESSING', 'SENT', 'FAILED', 'UNKNOWN'];
+  const status = statuses.includes(search.get('status') ?? '')
+    ? search.get('status')!
+    : '';
+  const channel = search.get('channel') === 'EMAIL' ? 'EMAIL' : '';
+  const requestedPage = Number(search.get('page') ?? '1');
+  const page =
+    Number.isSafeInteger(requestedPage) && requestedPage > 0
+      ? requestedPage
+      : 1;
   const query = new URLSearchParams({
     page: String(page),
     limit: '10',
     ...(status ? { status } : {}),
     ...(channel ? { channel } : {}),
   });
+  function update(next: { status?: string; channel?: string; page?: number }) {
+    const params = new URLSearchParams(search);
+    const values = { status, channel, page: String(page), ...next };
+    for (const [key, value] of Object.entries(values)) {
+      if (!value || (key === 'page' && String(value) === '1'))
+        params.delete(key);
+      else params.set(key, String(value));
+    }
+    setSearch(params);
+  }
+  function clearFilters() {
+    update({ status: '', channel: '', page: 1 });
+  }
   const { data, error, loading, reload } = useRemote(
     `${organization?.id}:${query}`,
     async () =>
@@ -516,57 +451,54 @@ export function History() {
     <>
       <div className="page-heading">
         <div>
-          <p className="eyebrow">MESSAGE EXPLORER</p>
           <h1>Notification history</h1>
           <p className="muted">
-            Every notification has a story. Find the details here.
+            Find a message and inspect its delivery attempts.
           </p>
         </div>
         <Link className="button" to="/send">
-          <Icon name="plus" size={18} />
+          <Icon name="plus" size={20} />
           Create notification
         </Link>
       </div>
       <ErrorMessage error={error} />
-      <section className="card history-card">
+      <section className="card history-card" aria-labelledby="history-title">
         <div className="section-heading history-heading">
           <div>
-            <h2>
-              All notifications{' '}
+            <h2 id="history-title">
+              {status || channel
+                ? 'Filtered notifications'
+                : 'All notifications'}{' '}
               {data && (
-                <span className="count-pill">{data.pagination.total}</span>
+                <span className="count-pill">({data.pagination.total})</span>
               )}
             </h2>
-            <p className="muted small">
-              Your organization’s notification records, newest first.
-            </p>
           </div>
-          <button className="secondary compact" onClick={reload}>
+          <button
+            className="secondary compact"
+            onClick={reload}
+            disabled={loading}
+          >
             <Icon name="refresh" size={16} />
             Refresh
           </button>
         </div>
         <div className="filters">
-          <span className="filter-caption">
-            <Icon name="overview" size={16} />
-            Filter by
-          </span>
           <div className="filter-field">
             <label htmlFor="history-status">Status</label>
             <select
               id="history-status"
               value={status}
-              onChange={(event) => {
-                setStatus(event.target.value);
-                setPage(1);
-              }}
+              onChange={(event) =>
+                update({ status: event.target.value, page: 1 })
+              }
             >
               <option value="">All statuses</option>
-              {['PENDING', 'PROCESSING', 'SENT', 'FAILED', 'UNKNOWN'].map(
-                (value) => (
-                  <option key={value}>{value}</option>
-                ),
-              )}
+              {statuses.map((value) => (
+                <option key={value} value={value}>
+                  {value.charAt(0) + value.slice(1).toLowerCase()}
+                </option>
+              ))}
             </select>
           </div>
           <div className="filter-field">
@@ -574,32 +506,44 @@ export function History() {
             <select
               id="history-channel"
               value={channel}
-              onChange={(event) => {
-                setChannel(event.target.value);
-                setPage(1);
-              }}
+              onChange={(event) =>
+                update({ channel: event.target.value, page: 1 })
+              }
             >
               <option value="">All channels</option>
-              <option>EMAIL</option>
+              <option value="EMAIL">Email</option>
             </select>
           </div>
           {(status || channel) && (
-            <button
-              className="text-button"
-              onClick={() => {
-                setStatus('');
-                setChannel('');
-                setPage(1);
-              }}
-            >
+            <button className="text-button" onClick={clearFilters}>
               Clear filters
             </button>
           )}
         </div>
-        {loading && <LoadingState>Loading notifications…</LoadingState>}
+        <div className="refresh-status" role="status">
+          {loading && data
+            ? 'Refreshing notifications…'
+            : error && data
+              ? 'Showing the last loaded notifications.'
+              : ''}
+        </div>
+        {loading && !data && (
+          <LoadingState>Loading notifications…</LoadingState>
+        )}
+        {!loading && !data && (
+          <p className="loading-state">
+            {organization
+              ? 'Notifications are unavailable. Use Refresh to try again.'
+              : 'Choose an organization to view its notifications.'}
+          </p>
+        )}
         {data && (
           <>
-            <NotificationTable items={data.data} />
+            <NotificationTable
+              items={data.data}
+              filtered={!!(status || channel)}
+              onClear={clearFilters}
+            />
             <div className="pagination">
               <span>
                 {data.pagination.total} notifications{' '}
@@ -609,19 +553,19 @@ export function History() {
               <div>
                 <button
                   className="secondary compact"
-                  disabled={page === 1}
-                  onClick={() => setPage((value) => value - 1)}
+                  disabled={loading || page === 1}
+                  onClick={() => update({ page: page - 1 })}
                 >
-                  <Icon className="icon-back" name="chevron" size={15} />
+                  <Icon className="icon-back" name="chevron" size={16} />
                   Previous
                 </button>
                 <button
                   className="secondary compact"
-                  disabled={page >= data.pagination.totalPages}
-                  onClick={() => setPage((value) => value + 1)}
+                  disabled={loading || page >= data.pagination.totalPages}
+                  onClick={() => update({ page: page + 1 })}
                 >
                   Next
-                  <Icon name="chevron" size={15} />
+                  <Icon name="chevron" size={16} />
                 </button>
               </div>
             </div>
@@ -635,7 +579,13 @@ export function History() {
 export function NotificationDetails() {
   const { organization } = useWorkspace();
   const { id } = useParams();
-  const { data, error, loading, reload } = useRemote(
+  const location = useLocation();
+  const candidate: unknown = location.state?.from;
+  const from =
+    typeof candidate === 'string' && /^\/notifications(?:\?|$)/.test(candidate)
+      ? candidate
+      : '/notifications';
+  const { data, error, loading, revision, reload } = useRemote(
     `${organization?.id}:${id}`,
     async () =>
       organization
@@ -647,106 +597,114 @@ export function NotificationDetails() {
         : null,
   );
   useEffect(() => {
-    if (data?.status !== 'PENDING' && data?.status !== 'PROCESSING') return;
+    if (
+      loading ||
+      (data?.status !== 'PENDING' && data?.status !== 'PROCESSING')
+    )
+      return;
     const timer = setTimeout(reload, 2_000);
     return () => clearTimeout(timer);
-  }, [data?.status, data?.updatedAt, reload]);
+  }, [data?.status, data?.updatedAt, loading, revision, reload]);
+  const latest = data?.attempts?.toSorted(
+    (a, b) => b.attemptNumber - a.attemptNumber,
+  )[0];
   return (
     <>
-      <Link className="back-link" to="/notifications">
+      <Link className="back-link" to={from}>
         <Icon className="icon-back" name="arrow" size={16} />
         Notification history
       </Link>
       <div className="page-heading">
         <div>
-          <p className="eyebrow">FOLLOW THE MESSAGE</p>
           <h1>Notification details</h1>
-          <p className="muted">
-            A complete view of this notification and its delivery attempt.
-          </p>
+          <p className="muted">Current outcome and full delivery record.</p>
         </div>
-        <button className="secondary" onClick={reload}>
-          <Icon name="refresh" size={17} />
+        <button className="secondary" onClick={reload} disabled={loading}>
+          <Icon name="refresh" size={16} />
           Refresh status
         </button>
       </div>
       <ErrorMessage error={error} />
-      {data?.status === 'UNKNOWN' && (
-        <div role="alert" className="notice error">
-          Provider acceptance could not be determined. Reconcile this delivery
-          manually; resending may send another email.
-        </div>
+      <div className="refresh-status" role="status">
+        {loading && data
+          ? 'Refreshing delivery status…'
+          : error && data
+            ? 'Showing the last loaded delivery record.'
+            : ''}
+      </div>
+      {loading && !data && <LoadingState>Loading notification…</LoadingState>}
+      {!loading && !data && (
+        <p className="loading-state">
+          {organization
+            ? 'Notification unavailable. Use Refresh status to try again.'
+            : 'Choose an organization to inspect this notification.'}
+        </p>
       )}
-      {data?.nextRetryAt && (
-        <div role="status" className="notice">
-          Attempt {data.attemptCount} of {data.maxAttempts} failed temporarily.
-          Next retry: {new Date(data.nextRetryAt).toLocaleString()}.
-        </div>
-      )}
-      {data?.exhaustedAt && (
-        <div role="alert" className="notice error">
-          Retry limit reached after {data.attemptCount} attempts. No more
-          automatic delivery attempts will be made.
-        </div>
-      )}
-      {loading && <LoadingState>Loading notification…</LoadingState>}
       {data && (
         <>
-          <div className="details-grid">
-            <section className="card message-detail-card">
-              <div className="section-heading">
-                <div className="section-heading-title">
-                  <span className="section-icon">
-                    <Icon name="mail" size={22} />
-                  </span>
-                  <div>
-                    <p className="eyebrow">EMAIL NOTIFICATION</p>
-                    <h2>{data.subject}</h2>
-                  </div>
-                </div>
+          <section
+            className="card outcome-card"
+            aria-labelledby="outcome-title"
+          >
+            <div className="outcome-line">
+              <div>
+                <h2 id="outcome-title">Delivery outcome</h2>
                 <StatusBadge status={data.status} />
               </div>
-              <div className="message-recipient">
-                <span>To</span>
-                <strong>{data.recipient}</strong>
-              </div>
-              <pre className="message detail-message">{data.message}</pre>
-            </section>
-            <section className="card metadata-card">
-              <h2>Message information</h2>
-              <dl>
-                <dt>Notification ID</dt>
-                <dd>
-                  <code>{data.id}</code>
-                </dd>
-                <dt>Channel</dt>
-                <dd>
-                  <span className="channel-label">
-                    <Icon name="mail" size={14} />
-                    {data.channel}
-                  </span>
-                </dd>
-                <dt>Created</dt>
-                <dd>{new Date(data.createdAt).toLocaleString()}</dd>
-                <dt>Last updated</dt>
-                <dd>{new Date(data.updatedAt).toLocaleString()}</dd>
-                <dt>Attempts used</dt>
-                <dd>
+              <p>
+                Attempts used{' '}
+                <strong>
                   {data.attemptCount} / {data.maxAttempts}
-                </dd>
-              </dl>
-            </section>
-          </div>
-          <section className="card">
-            <div className="section-heading">
-              <div>
-                <h2>Delivery attempts</h2>
-                <p className="muted small">
-                  Provider responses and timestamps for this message.
-                </p>
+                </strong>
+              </p>
+            </div>
+            {data.status === 'UNKNOWN' ? (
+              <div role="alert" className="notice unknown">
+                Provider acceptance could not be determined. Reconcile this
+                delivery manually; resending may send another email.
               </div>
-              <span className="section-icon">
-                <Icon name="history" size={21} />
+            ) : data.status === 'SENT' ? (
+              <p className="small">
+                Accepted by provider. Inbox delivery is not confirmed.
+              </p>
+            ) : data.status === 'PROCESSING' ? (
+              <p className="small">A delivery attempt is in progress.</p>
+            ) : data.status === 'PENDING' && !data.nextRetryAt ? (
+              <p className="small">
+                Queued for delivery. Status updates automatically.
+              </p>
+            ) : data.status === 'FAILED' && !data.exhaustedAt ? (
+              <p className="small">
+                Delivery failed. Review the provider response below.
+              </p>
+            ) : null}
+            {(latest?.errorCode || latest?.errorMessage) && (
+              <div
+                className={`outcome-diagnosis ${data.status === 'UNKNOWN' ? 'diagnosis-unknown' : ''}`}
+              >
+                <strong>{latest.errorCode ?? 'Provider error'}</strong>
+                {latest.errorMessage && <p>{latest.errorMessage}</p>}
+              </div>
+            )}
+            {data.nextRetryAt && (
+              <div role="status" className="notice">
+                Attempt {data.attemptCount} of {data.maxAttempts} failed
+                temporarily. Next retry:{' '}
+                {new Date(data.nextRetryAt).toLocaleString()}.
+              </div>
+            )}
+            {data.exhaustedAt && (
+              <div role="alert" className="notice error">
+                Retry limit reached after {data.attemptCount} attempts. No more
+                automatic delivery attempts will be made.
+              </div>
+            )}
+          </section>
+          <section className="card" aria-labelledby="attempts-title">
+            <div className="section-heading">
+              <h2 id="attempts-title">Delivery attempts</h2>
+              <span className="muted small">
+                Provider responses and timestamps
               </span>
             </div>
             {!data.attempts?.length && (
@@ -763,16 +721,14 @@ export function NotificationDetails() {
                   className={`attempt attempt-${attempt.status.toLowerCase()}`}
                   key={attempt.id}
                 >
-                  <span className="timeline-dot" />
                   <div className="section-heading">
                     <h3>
-                      Attempt {attempt.attemptNumber} · {attempt.provider}
+                      Attempt {attempt.attemptNumber}: {attempt.provider}
                     </h3>
                     <StatusBadge status={attempt.status} />
                   </div>
                   <div className="attempt-times">
                     <span>
-                      <Icon name="clock" size={15} />
                       Started {new Date(attempt.startedAt).toLocaleString()}
                     </span>
                     <span>
@@ -787,6 +743,18 @@ export function NotificationDetails() {
                       Provider ID <code>{attempt.providerMessageId}</code>
                     </p>
                   )}
+                  {(attempt.errorCode || attempt.errorMessage) && (
+                    <div
+                      className={`notice ${attempt.status === 'UNKNOWN' ? 'unknown' : 'error'}`}
+                    >
+                      <div>
+                        {attempt.errorCode && (
+                          <strong>{attempt.errorCode}</strong>
+                        )}
+                        <p>{attempt.errorMessage}</p>
+                      </div>
+                    </div>
+                  )}
                   {attempt.providerResponse && (
                     <details className="provider-response">
                       <summary>Provider response</summary>
@@ -795,19 +763,38 @@ export function NotificationDetails() {
                       </pre>
                     </details>
                   )}
-                  {attempt.errorCode && (
-                    <div className="notice error">
-                      <Icon name="alert" size={19} />
-                      <div>
-                        <strong>{attempt.errorCode}</strong>
-                        <p>{attempt.errorMessage}</p>
-                      </div>
-                    </div>
-                  )}
                 </article>
               ))}
             </div>
           </section>
+          <div className="details-grid">
+            <section
+              className="card message-detail-card"
+              aria-label="Message content"
+            >
+              <h2>{data.subject}</h2>
+              <div className="message-recipient">
+                <span>To</span>
+                <strong>{data.recipient}</strong>
+              </div>
+              <pre className="message detail-message">{data.message}</pre>
+            </section>
+            <section className="card metadata-card">
+              <h2>Message information</h2>
+              <dl>
+                <dt>Notification ID</dt>
+                <dd>
+                  <code>{data.id}</code>
+                </dd>
+                <dt>Channel</dt>
+                <dd>{data.channel === 'EMAIL' ? 'Email' : data.channel}</dd>
+                <dt>Created</dt>
+                <dd>{new Date(data.createdAt).toLocaleString()}</dd>
+                <dt>Last updated</dt>
+                <dd>{new Date(data.updatedAt).toLocaleString()}</dd>
+              </dl>
+            </section>
+          </div>
         </>
       )}
     </>

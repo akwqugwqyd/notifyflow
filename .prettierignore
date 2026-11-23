@@ -6,6 +6,7 @@ coverage/
 package-lock.json
 LICENSE
 apps/api/src/generated/
+apps/web/.hallmark/
 playwright-report/
 test-results/
 blob-report/

@@ -1,0 +1,113 @@
+/* Hallmark · shared accessible app foundations · v2.0.0 */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+html,
+body {
+  overflow-x: clip;
+}
+html {
+  scrollbar-color: var(--color-field) var(--color-paper);
+}
+body {
+  margin: 0;
+  background: var(--color-paper);
+  color: var(--color-ink);
+  font-family: var(--font-body);
+  font-size: var(--text-md);
+  font-weight: 500;
+  line-height: 1.5;
+  font-synthesis: none;
+  caret-color: var(--color-accent);
+}
+::selection {
+  background: var(--color-accent-soft);
+  color: var(--color-ink);
+}
+:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 3px;
+}
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+h1,
+h2,
+h3 {
+  margin: 0;
+  color: var(--color-ink);
+  font-family: var(--font-display);
+  font-weight: var(--display-weight);
+  line-height: 1.25;
+  overflow-wrap: break-word;
+  min-width: 0;
+  text-wrap: balance;
+}
+h1 {
+  font-size: var(--text-display);
+  letter-spacing: var(--tracking-display);
+}
+h2 {
+  font-size: var(--text-section);
+}
+h3 {
+  font-size: var(--text-title);
+}
+p {
+  margin: 0;
+  text-wrap: pretty;
+}
+strong {
+  font-weight: 600;
+}
+p:not([class]) {
+  max-width: 65ch;
+}
+a {
+  color: var(--color-accent);
+  text-underline-offset: 0.2em;
+  text-decoration-thickness: 1px;
+}
+a:hover {
+  text-decoration: underline;
+}
+a:active {
+  color: var(--color-accent-hover);
+}
+svg {
+  display: block;
+  flex-shrink: 0;
+}
+code,
+pre {
+  font-family: var(--font-code);
+}
+code {
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+[hidden] {
+  display: none !important;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: clip;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}

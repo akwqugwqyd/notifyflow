@@ -14,7 +14,7 @@ test('local administrator completes the notification workflow in a browser', asy
   let organizationId: string | undefined;
   let sessionHash: string | undefined;
   try {
-    await page.goto('/');
+    await page.goto('/login');
     await expect(
       page.getByRole('heading', { name: 'Welcome to NotifyFlow' }),
     ).toBeVisible();
@@ -88,22 +88,22 @@ test('local administrator completes the notification workflow in a browser', asy
       }),
     ).toBeVisible();
     await page
-      .getByRole('link', { name: 'View notification and delivery attempts →' })
+      .getByRole('link', { name: /View notification and delivery attempts/ })
       .click();
     await expect(
       page.getByRole('heading', { name: 'Delivery attempts', exact: true }),
     ).toBeVisible();
     await expect(
-      page.getByRole('heading', { name: 'Attempt 1 · resend', exact: true }),
+      page.getByRole('heading', { name: /Attempt 1/ }),
     ).toBeVisible();
-    await expect(page.getByText('SENT', { exact: true })).toHaveCount(2);
+    await expect(page.getByText('Sent', { exact: true })).toHaveCount(2);
     await page.getByRole('link', { name: 'Overview', exact: true }).click();
     await expect(
       page
         .locator('.stat')
         .filter({ hasText: 'Total notifications' })
-        .locator('strong'),
-    ).toHaveText('1');
+        .locator('dd'),
+    ).toContainText('1');
     await page.getByRole('link', { name: 'History', exact: true }).click();
     await page
       .getByRole('combobox', { name: 'Status', exact: true })
@@ -138,6 +138,10 @@ test('local administrator completes the notification workflow in a browser', asy
     });
     expect(external.status()).toBe(200);
     expect((await external.json()).pagination.total).toBe(1);
+    const mobileNav = page.locator('.mobile-navigation > summary');
+    if (await mobileNav.isVisible()) {
+      await mobileNav.click();
+    }
     await page.getByRole('link', { name: 'API keys', exact: true }).click();
     await page.getByRole('button', { name: 'Revoke key', exact: true }).click();
     await expect(

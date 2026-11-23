@@ -1,0 +1,301 @@
+/* Hallmark · shape: product showcase · genre: modern-minimal · theme: brand · hero: Banner · nav: wordmark and console entry · signature: actual notification workspace · v2.0.0 */
+/* Hallmark · pre-emit critique: P4 H4 E4 S4 R5 V3 · weakest: V, delivery states and real interface carry the page instead of a feature-card template */
+@layer components {
+  .landing {
+    background: var(--color-paper-2);
+    color: var(--color-ink);
+  }
+  .landing-container {
+    width: 100%;
+    max-width: var(--container);
+    margin-inline: auto;
+    padding-inline: var(--space-xl);
+  }
+  .landing-nav {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-md);
+    padding-block: var(--space-lg);
+  }
+  .landing-nav .brand {
+    font-size: var(--text-section);
+    font-weight: 700;
+  }
+  .landing-nav nav {
+    display: flex;
+    align-items: center;
+    gap: var(--space-xl);
+  }
+  .landing-nav nav a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    font-size: var(--text-sm);
+    font-weight: 600;
+  }
+  .landing-hero {
+    padding-top: var(--space-2xl);
+    padding-bottom: var(--space-3xl);
+  }
+  .landing-introduction {
+    display: grid;
+    grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr);
+    gap: var(--space-xl);
+    align-items: end;
+    margin-bottom: var(--space-xl);
+  }
+  .landing-introduction h1 {
+    font-size: var(--text-hero);
+    line-height: 1.07;
+    letter-spacing: -0.05em;
+    font-weight: 800;
+    text-wrap: initial;
+  }
+  .landing-lead {
+    padding-bottom: var(--space-xs);
+  }
+  .landing-lead p {
+    max-width: 45ch;
+    font-size: var(--text-lead);
+    line-height: 1.65;
+    color: var(--color-ink-2);
+    margin-bottom: var(--space-lg);
+  }
+  .landing .button {
+    min-height: 48px;
+    padding-inline: var(--space-lg);
+    font-size: var(--text-md);
+  }
+  .landing-product {
+    margin: 0;
+  }
+  .landing-product img {
+    display: block;
+    width: 100%;
+    height: auto;
+    max-height: 600px;
+    object-fit: cover;
+    object-position: top;
+    border: 1px solid var(--color-rule);
+    border-radius: var(--radius-card);
+  }
+  .landing-product figcaption {
+    margin-top: var(--space-sm);
+    font-size: var(--text-sm);
+    color: var(--color-muted);
+  }
+  .landing-states {
+    padding-block: var(--space-3xl);
+    background: var(--color-paper);
+    border-block: 1px solid var(--color-rule);
+    scroll-margin-top: var(--space-lg);
+  }
+  .landing-states-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+    gap: var(--space-3xl);
+  }
+  .landing-section-intro h2 {
+    max-width: 18ch;
+    font-size: var(--text-landing-title);
+    line-height: 1.15;
+    letter-spacing: var(--tracking-display);
+    font-weight: 700;
+  }
+  .landing-section-intro p {
+    max-width: 45ch;
+    margin-top: var(--space-lg);
+    font-size: var(--text-lead);
+    line-height: 1.65;
+    color: var(--color-ink-2);
+  }
+  .landing-states dl {
+    margin: 0;
+  }
+  .landing-states dl > div {
+    display: grid;
+    grid-template-columns: 120px minmax(0, 1fr);
+    gap: var(--space-lg);
+    padding-block: var(--space-lg);
+    border-bottom: 1px solid var(--color-rule);
+  }
+  .landing-states dl > div:first-child {
+    padding-top: 0;
+  }
+  .landing-states dl > div:last-child {
+    border: 0;
+    padding-bottom: 0;
+  }
+  .landing-states dd {
+    margin: 0;
+    color: var(--color-ink-2);
+  }
+  .landing-states .badge {
+    font-size: var(--text-sm);
+  }
+  .landing-workflow {
+    padding-block: var(--space-3xl);
+  }
+  .landing-workflow .landing-section-intro {
+    display: grid;
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+    align-items: center;
+    gap: var(--space-xl);
+    margin-bottom: var(--space-2xl);
+  }
+  .landing-workflow .landing-section-intro p {
+    margin: 0;
+  }
+  .landing-workflow-rows article {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+    gap: var(--space-xl);
+    padding-block: var(--space-lg);
+    border-top: 1px solid var(--color-rule);
+    align-items: center;
+  }
+  .landing-workflow-rows h3 {
+    font-size: var(--text-section);
+    font-weight: 700;
+  }
+  .landing-workflow-rows p {
+    color: var(--color-ink-2);
+  }
+  .landing-entry {
+    background: var(--color-sidebar);
+    padding-block: var(--space-2xl);
+  }
+  .landing-entry > div {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: var(--space-lg);
+  }
+  .landing-entry h2 {
+    color: var(--color-sidebar-ink);
+    font-size: var(--text-landing-title);
+    max-width: 20ch;
+  }
+  .landing-entry .button {
+    background: var(--color-accent-soft);
+    color: var(--color-accent);
+  }
+  .landing-entry .button:hover,
+  .landing-entry .button:active {
+    background: var(--color-paper-2);
+  }
+  .landing-entry :focus-visible {
+    outline-color: var(--color-sidebar-focus);
+  }
+  .landing-footer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-lg);
+    padding-block: var(--space-xl);
+    font-size: var(--text-sm);
+  }
+  .landing-footer a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+  .landing-footer p {
+    color: var(--color-muted);
+  }
+  .landing-footer .brand {
+    font-size: var(--text-md);
+    font-weight: 700;
+  }
+}
+@media (max-width: 960px) {
+  .landing-introduction {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-lg);
+  }
+  .landing-introduction h1 {
+    max-width: 18ch;
+  }
+  .landing-lead {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-lg);
+  }
+  .landing-lead p {
+    margin: 0;
+  }
+  .landing-states-layout {
+    gap: var(--space-xl);
+  }
+}
+@media (max-width: 600px) {
+  .landing-container {
+    padding-inline: var(--space-md);
+  }
+  .landing-nav {
+    padding-block: var(--space-md);
+  }
+  .landing-nav nav {
+    gap: var(--space-xs);
+  }
+  .landing-nav-detail {
+    display: none !important;
+  }
+  .landing-nav .brand {
+    gap: var(--space-xs);
+    font-size: var(--text-lg);
+  }
+  .landing-nav .button {
+    font-size: var(--text-sm);
+    padding-inline: var(--space-sm);
+  }
+  .landing-hero {
+    padding-top: var(--space-xl);
+    padding-bottom: var(--space-xl);
+  }
+  .landing-introduction {
+    margin-bottom: var(--space-lg);
+  }
+  .landing-introduction h1 {
+    font-size: var(--text-hero);
+  }
+  .landing-lead {
+    display: block;
+  }
+  .landing-lead p {
+    margin-bottom: var(--space-lg);
+  }
+  .landing-product img {
+    min-height: 240px;
+    object-fit: cover;
+    object-position: top left;
+  }
+  .landing-states,
+  .landing-workflow {
+    padding-block: var(--space-xl);
+  }
+  .landing-states-layout,
+  .landing-workflow .landing-section-intro {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-lg);
+  }
+  .landing-states dl > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-sm);
+    padding-block: var(--space-md);
+  }
+  .landing-workflow-rows article {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-sm);
+  }
+  .landing-workflow .landing-section-intro {
+    margin-bottom: var(--space-lg);
+  }
+  .landing-entry {
+    padding-block: var(--space-xl);
+  }
+}

@@ -1,5 +1,18 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { Link, NavLink, Route, Routes, useLocation } from 'react-router-dom';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from 'react';
+import {
+  Link,
+  NavLink,
+  Navigate,
+  Route,
+  Routes,
+  useLocation,
+} from 'react-router-dom';
 import {
   api,
   ApiError,
@@ -19,6 +32,7 @@ import {
   SendNotification,
 } from './pages/notifications';
 import { Organizations, ApiKeys, Templates } from './pages/management';
+import { Landing } from './pages/landing';
 
 export function App() {
   const pathname = useLocation().pathname;
@@ -29,6 +43,9 @@ export function App() {
   const [organizations, setOrganizations] = useState<Organization[]>([]);
   const [selectedId, selectOrganization] = useState('');
   const [busy, setBusy] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
+  const [loginRequested, setLoginRequested] = useState(false);
+  const sessionChecked = useRef(false);
   const refreshOrganizations = useCallback(async () => {
     const result = await api<Envelope<Organization[]>>('/admin/organizations');
     setOrganizations(result.data);
@@ -40,6 +57,7 @@ export function App() {
   }, []);
   useEffect(() => {
     const unauthorized = () => {
+      if (sessionChecked.current) setLoginRequested(true);
       setAuthenticated(false);
       setCsrfToken('');
       setOrganizations([]);
@@ -59,7 +77,10 @@ export function App() {
           setError((error as Error).message);
       })
       .finally(() => {
-        if (!cancelled) setChecking(false);
+        if (!cancelled) {
+          sessionChecked.current = true;
+          setChecking(false);
+        }
       });
     return () => {
       cancelled = true;
@@ -92,6 +113,7 @@ export function App() {
     try {
       await api('/admin/logout', { method: 'POST' });
       setAuthenticated(false);
+      setLoginRequested(false);
       setCsrfToken('');
       setOrganizations([]);
       selectOrganization('');
@@ -99,6 +121,13 @@ export function App() {
       setError((error as Error).message);
     }
   }
+  if (
+    pathname === '/welcome' ||
+    (!checking && !authenticated && pathname === '/' && !loginRequested)
+  )
+    return <Landing authenticated={authenticated} />;
+  if (authenticated && pathname === '/login')
+    return <Navigate to="/" replace />;
   if (checking)
     return (
       <main className="login">
@@ -111,127 +140,74 @@ export function App() {
   if (!authenticated)
     return (
       <main className="login">
-        <section className="login-story">
+        <section className="login-card" aria-labelledby="login-title">
+          <Link className="text-link login-back" to="/welcome">
+            Back to NotifyFlow
+          </Link>
           <div className="brand">
             <span className="brand-mark">N</span>NotifyFlow
-            <span className="brand-tag">CONSOLE</span>
           </div>
-          <div className="login-story-content">
-            <span className="story-eyebrow">EVERY MESSAGE MATTERS</span>
-            <h2>
-              Good communication.
-              <br />
-              <span>Delivered.</span>
-            </h2>
-            <p>
-              One workspace to send transactional emails, follow every attempt,
-              and keep your applications connected.
-            </p>
-            <div className="login-illustration" aria-hidden="true">
-              <div className="orbit orbit-one" />
-              <div className="orbit orbit-two" />
-              <span className="orbit-node node-one">
-                <Icon name="template" size={23} />
-              </span>
-              <span className="orbit-node node-two">
-                <Icon name="check" size={24} />
-              </span>
-              <span className="orbit-node node-three">
-                <Icon name="key" size={23} />
-              </span>
-              <div className="illustration-mail">
-                <Icon name="mail" size={54} />
-              </div>
-            </div>
-          </div>
-          <p className="story-footer">
-            <Icon name="shield" size={16} />A focused workspace for your
-            notification operations.
-          </p>
-        </section>
-        <section className="login-form-panel">
-          <div className="login-card">
-            <span className="login-label">
-              <Icon name="lock" size={16} />
-              ADMINISTRATOR ACCESS
-            </span>
-            <h1>Welcome to NotifyFlow</h1>
-            <p className="muted">Sign in to keep your notifications moving.</p>
-            <form onSubmit={login}>
-              <label htmlFor="admin-password">Admin password</label>
-              <div className="input-wrap password-input">
-                <Icon name="lock" size={18} />
-                <input
-                  id="admin-password"
-                  name="password"
-                  type={showPassword ? 'text' : 'password'}
-                  autoComplete="current-password"
-                  placeholder="Enter your admin password"
-                  required
-                  maxLength={256}
-                />
-                <button
-                  className="input-action"
-                  type="button"
-                  aria-label={showPassword ? 'Hide password' : 'Show password'}
-                  aria-pressed={showPassword}
-                  onClick={() => setShowPassword((value) => !value)}
-                >
-                  <Icon name="eye" size={18} />
-                </button>
-              </div>
-              <ErrorMessage error={error} />
-              <button className="login-submit" disabled={busy}>
-                {busy ? 'Signing in…' : 'Sign in'}
-                <Icon name="arrow" size={18} />
+          <h1 id="login-title">Welcome to NotifyFlow</h1>
+          <p className="muted">Sign in with your administrator password.</p>
+          <form onSubmit={login} aria-busy={busy}>
+            <label htmlFor="admin-password">Admin password</label>
+            <div className="input-wrap password-input">
+              <input
+                id="admin-password"
+                name="password"
+                type={showPassword ? 'text' : 'password'}
+                autoComplete="current-password"
+                placeholder="Enter your admin password"
+                required
+                maxLength={256}
+                aria-describedby={error ? 'login-error' : 'login-help'}
+              />
+              <button
+                className="input-action"
+                type="button"
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                aria-pressed={showPassword}
+                onClick={() => setShowPassword((value) => !value)}
+              >
+                <Icon name="eye" size={20} />
               </button>
-            </form>
-            <div className="login-footnote">
-              <Icon name="shield" size={17} />
-              <p>
-                Use the administrator password configured for this workspace.
-                Only authorized administrators can access this workspace.
-              </p>
             </div>
-          </div>
-          <span className="login-copyright">
-            NotifyFlow · Thoughtful communication, simply delivered.
-          </span>
+            <ErrorMessage error={error} id="login-error" />
+            <button className="login-submit" disabled={busy}>
+              {busy ? 'Signing in…' : 'Sign in'}
+            </button>
+          </form>
+          <p className="login-footnote" id="login-help">
+            Use the administrator password configured for this workspace. Only
+            authorized administrators can access this workspace.
+          </p>
         </section>
       </main>
     );
   const organization =
     organizations.find((item) => item.id === selectedId) ?? null;
-  const navigation: {
-    label: string;
-    items: { path: string; title: string; icon: IconName }[];
-  }[] = [
-    {
-      label: 'WORKSPACE',
-      items: [
-        { path: '/', title: 'Overview', icon: 'overview' },
-        { path: '/send', title: 'Send notification', icon: 'send' },
-        { path: '/notifications', title: 'History', icon: 'history' },
-      ],
-    },
-    {
-      label: 'MANAGEMENT',
-      items: [
-        { path: '/templates', title: 'Templates', icon: 'template' },
-        {
-          path: '/organizations',
-          title: 'Organizations',
-          icon: 'organization',
-        },
-        { path: '/api-keys', title: 'API keys', icon: 'key' },
-      ],
-    },
+  const navigation: { path: string; title: string; icon: IconName }[] = [
+    { path: '/', title: 'Overview', icon: 'overview' },
+    { path: '/send', title: 'Send notification', icon: 'send' },
+    { path: '/notifications', title: 'History', icon: 'history' },
+    { path: '/templates', title: 'Templates', icon: 'template' },
+    { path: '/organizations', title: 'Organizations', icon: 'organization' },
+    { path: '/api-keys', title: 'API keys', icon: 'key' },
   ];
   const pageTitle = pathname.startsWith('/notifications/')
     ? 'Notification details'
-    : (navigation
-        .flatMap((group) => group.items)
-        .find((item) => item.path === pathname)?.title ?? 'Workspace');
+    : (navigation.find((item) => item.path === pathname)?.title ?? 'Workspace');
+  const links = navigation.map((item) => (
+    <NavLink
+      key={item.path}
+      to={item.path}
+      end={item.path === '/'}
+      title={item.title}
+    >
+      <Icon name={item.icon} size={20} />
+      <span>{item.title}</span>
+    </NavLink>
+  ));
   return (
     <WorkspaceContext.Provider
       value={{
@@ -241,102 +217,105 @@ export function App() {
         refreshOrganizations,
       }}
     >
-      <div className="shell">
+      <a className="skip-link" href="#main-content">
+        Skip to content
+      </a>
+      <div className={`shell ${collapsed ? 'nav-collapsed' : ''}`}>
         <aside className="sidebar">
-          <Link className="brand" to="/">
-            <span className="brand-mark">N</span>
-            <span>
-              NotifyFlow<small>NOTIFICATION PLATFORM</small>
+          <Link className="brand" to="/welcome" aria-label="NotifyFlow home">
+            <span className="brand-mark" aria-hidden="true">
+              N
             </span>
+            <span className="brand-name">NotifyFlow</span>
           </Link>
-          <nav aria-label="Main navigation">
-            {navigation.map((group) => (
-              <div className="nav-group" key={group.label}>
-                <p className="nav-label">{group.label}</p>
-                {group.items.map((item) => (
-                  <NavLink
-                    key={item.path}
-                    to={item.path}
-                    end={item.path === '/'}
-                  >
-                    <Icon name={item.icon} size={19} />
-                    <span>{item.title}</span>
-                    <Icon className="nav-chevron" name="chevron" size={14} />
-                  </NavLink>
-                ))}
-              </div>
-            ))}
+          <nav id="desktop-navigation" aria-label="Main navigation">
+            {links}
           </nav>
           <div className="sidebar-bottom">
-            <div className="sidebar-note">
-              <span className="sidebar-note-icon">
-                <Icon name="shield" size={19} />
-              </span>
-              <div>
-                <strong>Your workspace, connected.</strong>
-                <p>
-                  Send with clarity.
-                  <br />
-                  Follow every message.
-                </p>
-              </div>
-            </div>
-            <div className="admin-profile">
-              <span className="avatar">NF</span>
-              <div>
-                <strong>Workspace admin</strong>
-                <span>Administrator access</span>
-              </div>
-              <span className="profile-dot" title="Signed in" />
-            </div>
+            <Icon name="shield" size={16} />
+            <span>Administrator</span>
           </div>
         </aside>
         <div className="main-column">
           <header className="topbar">
-            <div className="breadcrumb">
-              <span>Workspace</span>
-              <Icon name="chevron" size={13} />
-              <strong>{pageTitle}</strong>
+            <div className="desktop-heading">
+              <button
+                type="button"
+                className="secondary sidebar-toggle"
+                aria-label={
+                  collapsed ? 'Expand navigation' : 'Collapse navigation'
+                }
+                aria-expanded={!collapsed}
+                aria-controls="desktop-navigation"
+                onClick={() => setCollapsed((value) => !value)}
+              >
+                <Icon name="panel" size={20} />
+              </button>
+              <span className="breadcrumb">{pageTitle}</span>
             </div>
+            <details
+              className="mobile-navigation"
+              onKeyDown={(event) => {
+                if (event.key === 'Escape') {
+                  event.currentTarget.open = false;
+                  event.currentTarget.querySelector('summary')?.focus();
+                }
+              }}
+            >
+              <summary>
+                Menu <Icon name="chevron" size={16} />
+              </summary>
+              <nav
+                aria-label="Mobile navigation"
+                onClick={(event) => {
+                  if ((event.target as Element).closest('a')) {
+                    event.currentTarget
+                      .closest('details')
+                      ?.removeAttribute('open');
+                    requestAnimationFrame(() =>
+                      document.getElementById('main-content')?.focus(),
+                    );
+                  }
+                }}
+              >
+                {links}
+              </nav>
+            </details>
             <div className="topbar-actions">
-              <div className="workspace-select">
-                <Icon name="organization" size={18} />
-                <label className="organization-picker">
-                  Active organization
-                  <select
-                    aria-label="Active organization"
-                    value={selectedId}
-                    onChange={(event) => selectOrganization(event.target.value)}
-                  >
-                    {!organizations.length && (
-                      <option value="">Create an organization</option>
-                    )}
-                    {organizations.map((item) => (
-                      <option key={item.id} value={item.id}>
-                        {item.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-              <span className="topbar-divider" />
+              <label className="organization-picker">
+                <span>Organization</span>
+                <select
+                  aria-label="Active organization"
+                  value={selectedId}
+                  onChange={(event) => selectOrganization(event.target.value)}
+                >
+                  {!organizations.length && (
+                    <option value="">Create an organization</option>
+                  )}
+                  {organizations.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
               <button className="secondary sign-out" onClick={logout}>
-                <Icon name="logout" size={17} />
+                <Icon name="logout" size={20} />
                 <span>Sign out</span>
               </button>
             </div>
           </header>
-          <main className="content">
+          <main className="content" id="main-content" tabIndex={-1}>
             <ErrorMessage error={error} />
             {!organization && (
               <div className="notice">
-                <Icon name="organization" size={21} />
                 <div>
-                  <strong>Let’s set up your workspace</strong>
+                  <strong>Create an organization to begin</strong>
                   <p>
-                    Create an organization to start sending notifications.{' '}
-                    <Link to="/organizations">Manage organizations →</Link>
+                    Notifications, templates and API keys belong to an
+                    organization.
                   </p>
+                  <Link to="/organizations">Manage organizations</Link>
                 </div>
               </div>
             )}
@@ -358,7 +337,7 @@ export function App() {
                     <div className="card">
                       <h1>Page not found</h1>
                       <Link className="text-link" to="/">
-                        Return to overview <Icon name="arrow" size={16} />
+                        Return to overview
                       </Link>
                     </div>
                   }
@@ -367,12 +346,8 @@ export function App() {
             </div>
           </main>
           <footer>
-            <span className="footer-brand">
-              <span className="dot" />
-              NotifyFlow Console
-            </span>
+            <span>NotifyFlow Console</span>
             <span>
-              <Icon name="info" size={14} />
               SENT means provider acceptance, not confirmed inbox delivery.
             </span>
           </footer>

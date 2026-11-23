@@ -1,0 +1,25 @@
+{
+  "scanned": "2026-10-31",
+  "scope": "apps/web",
+  "findings": {
+    "framework": "React 19 and Vite (package.json)",
+    "fonts": "Segoe UI and system sans, code face for identifiers (src/tokens.css)",
+    "palette": "Preserved navy/indigo identity with accessible foreground pairs",
+    "motion": "No decorative motion; reduced-motion fallback",
+    "source": "Five audited operational screens plus shared management styling"
+  },
+  "preserve": [
+    "all routes",
+    "API client content unchanged",
+    "request contracts, authentication, tenant scoping, idempotency",
+    "polling and delivery semantics"
+  ],
+  "introduce": [
+    "compact summaries",
+    "mobile record rows and discoverable navigation",
+    "outcome-first details",
+    "same-resource refresh retention",
+    "URL list state",
+    "accessible design tokens"
+  ]
+}
