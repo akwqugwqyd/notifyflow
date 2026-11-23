@@ -138,6 +138,10 @@ test('local administrator completes the notification workflow in a browser', asy
     });
     expect(external.status()).toBe(200);
     expect((await external.json()).pagination.total).toBe(1);
+    const mobileNav = page.locator('.mobile-navigation > summary');
+    if (await mobileNav.isVisible()) {
+      await mobileNav.click();
+    }
     await page.getByRole('link', { name: 'API keys', exact: true }).click();
     await page.getByRole('button', { name: 'Revoke key', exact: true }).click();
     await expect(
