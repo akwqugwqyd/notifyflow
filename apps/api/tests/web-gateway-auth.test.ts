@@ -210,3 +210,37 @@ it('rejects forged session cookies and prevents organization API keys from becom
   });
   expect(response.headers['www-authenticate']).toBeUndefined();
 });
+
+it('isolates login rate limiting per client IP behind a trusted edge proxy', async () => {
+  const address = api.address();
+  if (!address || typeof address === 'string')
+    throw new Error('Missing API address');
+  const edgeGateway = createWebApp(
+    readWebConfig({
+      NODE_ENV: 'production',
+      API_UPSTREAM_URL: `http://127.0.0.1:${address.port}`,
+      TRUST_PROXY: '1',
+    }),
+    directory,
+  );
+  for (let i = 0; i < 5; i++) {
+    await request(edgeGateway)
+      .post('/api/admin/login')
+      .set('Origin', origin)
+      .set('X-Forwarded-For', '203.0.113.10')
+      .send({ password: 'wrong-password' })
+      .expect(401);
+  }
+  await request(edgeGateway)
+    .post('/api/admin/login')
+    .set('Origin', origin)
+    .set('X-Forwarded-For', '203.0.113.10')
+    .send({ password })
+    .expect(429);
+  await request(edgeGateway)
+    .post('/api/admin/login')
+    .set('Origin', origin)
+    .set('X-Forwarded-For', '203.0.113.11')
+    .send({ password })
+    .expect(200);
+});

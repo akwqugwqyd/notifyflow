@@ -1,8 +1,31 @@
 import { request as httpRequest, type IncomingHttpHeaders } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { existsSync } from 'node:fs';
+import { isIP } from 'node:net';
 import { resolve, extname } from 'node:path';
 import express from 'express';
+
+export type TrustProxySetting = boolean | number | string;
+
+export function parseTrustProxy(
+  raw: string | undefined,
+  fallback: TrustProxySetting,
+): TrustProxySetting {
+  if (raw === undefined || raw === '') return fallback;
+  if (raw === 'false') return false;
+  if (/^[1-9]\d*$/.test(raw)) {
+    const hops = Number(raw);
+    if (Number.isSafeInteger(hops) && hops <= 10) return hops;
+  }
+  if (
+    /^(loopback|linklocal|uniquelocal)(,\s*(loopback|linklocal|uniquelocal))*$/.test(
+      raw,
+    )
+  ) {
+    return raw;
+  }
+  throw new Error('Invalid TRUST_PROXY configuration');
+}
 
 export function readWebConfig(env: NodeJS.ProcessEnv = process.env) {
   const port = Number(env.PORT ?? '4173');
@@ -29,7 +52,11 @@ export function readWebConfig(env: NodeJS.ProcessEnv = process.env) {
     throw new Error(
       'API_UPSTREAM_URL must be an HTTP(S) origin without credentials',
     );
-  return { port, host, upstream };
+  const trustProxy = parseTrustProxy(
+    env.TRUST_PROXY,
+    env.RAILWAY_ENVIRONMENT_ID ? 1 : false,
+  );
+  return { port, host, upstream, trustProxy };
 }
 
 const hopHeaders = new Set([
@@ -68,6 +95,7 @@ export function createWebApp(
     throw new Error('Build the frontend before starting its server');
   const app = express();
   app.disable('x-powered-by');
+  app.set('trust proxy', config.trustProxy);
   app.use((_req, res, next) => {
     res.set({
       'Cache-Control': 'no-store',
@@ -91,6 +119,8 @@ export function createWebApp(
     if (req.headers.authorization?.startsWith('Bearer '))
       headers.authorization = req.headers.authorization;
     else delete headers.authorization;
+    const clientIp = req.ip && isIP(req.ip) ? req.ip : req.socket.remoteAddress;
+    if (clientIp && isIP(clientIp)) headers['x-forwarded-for'] = clientIp;
     headers.host = config.upstream.host;
     const send =
       config.upstream.protocol === 'https:' ? httpsRequest : httpRequest;
