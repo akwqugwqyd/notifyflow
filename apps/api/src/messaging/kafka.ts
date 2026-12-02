@@ -1,6 +1,6 @@
 import { Kafka, logLevel } from 'kafkajs';
 import type { MessagingConfig } from './config.js';
-import { isDeadLetterEvent, type OutboxPayload } from './event.js';
+import { isDeadLetterEvent, type PublishedEvent } from './event.js';
 import {
   assertTopicLeaders,
   KafkaDiagnosticError,
@@ -34,13 +34,16 @@ export function createKafkaPublisher(config: MessagingConfig) {
     retry: { retries: 5, initialRetryTime: 300, maxRetryTime: 3_000 },
   });
   return {
-    async publish(event: OutboxPayload) {
+    async publish(event: PublishedEvent) {
       await producer.connect();
+      const key =
+        event.notificationId ??
+        `${'topic' in event ? event.topic : 'unknown'}:${'partition' in event ? event.partition : 0}:${'offset' in event ? event.offset : event.eventId}`;
       await producer.send({
         topic: isDeadLetterEvent(event) ? config.deadLetterTopic : config.topic,
         acks: -1,
         timeout: 10_000,
-        messages: [{ key: event.notificationId, value: JSON.stringify(event) }],
+        messages: [{ key, value: JSON.stringify(event) }],
       });
     },
     close: () => producer.disconnect(),

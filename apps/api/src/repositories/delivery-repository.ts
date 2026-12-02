@@ -12,6 +12,7 @@ import {
   newDeadLetterEvent,
   type DeliveryEvent,
 } from '../messaging/event.js';
+import { PoisonMessageError } from '../messaging/poison.js';
 import type { DeliveryResult } from '../services/email-provider.js';
 import {
   deliveryOutcome,
@@ -115,6 +116,11 @@ export function createDeliveryRepository(
   return {
     async claim(event: DeliveryEvent) {
       return database.$transaction(async (tx) => {
+        const identifiers = {
+          originalEventId: event.eventId,
+          notificationId: event.notificationId,
+          organizationId: event.organizationId,
+        };
         const stored = await tx.outboxEvent.findUnique({
           where: { id: event.eventId },
         });
@@ -124,10 +130,13 @@ export function createDeliveryRepository(
           stored.notificationId !== event.notificationId ||
           stored.organizationId !== event.organizationId
         )
-          throw new Error(
-            'Unrecognized delivery event; partition requires investigation',
-          );
-        const payload = deliveryEventSchema.parse(stored.payload);
+          throw new PoisonMessageError('unrecognized-event', identifiers);
+        let payload: DeliveryEvent;
+        try {
+          payload = deliveryEventSchema.parse(stored.payload);
+        } catch {
+          throw new PoisonMessageError('identity-mismatch', identifiers);
+        }
         const attemptNumber = deliveryAttemptNumber(event);
         if (
           payload.eventId !== event.eventId ||
@@ -136,12 +145,13 @@ export function createDeliveryRepository(
           deliveryAttemptNumber(payload) !== attemptNumber ||
           stored.attemptNumber !== attemptNumber
         )
-          throw new Error('Stored event identity mismatch');
+          throw new PoisonMessageError('identity-mismatch', identifiers);
         const [notification] = await tx.$queryRaw<
           Notification[]
         >`SELECT * FROM "Notification"
           WHERE "id"=${event.notificationId}::uuid AND "organizationId"=${event.organizationId}::uuid FOR UPDATE`;
-        if (!notification) throw new Error('Notification not found for event');
+        if (!notification)
+          throw new PoisonMessageError('unrecognized-event', identifiers);
         if (['SENT', 'FAILED', 'UNKNOWN'].includes(notification.status))
           return { kind: 'done' as const };
         if (attemptNumber <= notification.attemptCount)
@@ -157,7 +167,10 @@ export function createDeliveryRepository(
           attemptNumber !== notification.attemptCount + 1 ||
           attemptNumber > notification.maxAttempts
         )
-          throw new Error('Invalid delivery attempt generation');
+          throw new PoisonMessageError(
+            'invalid-attempt-generation',
+            identifiers,
+          );
         const at = await now(tx);
         if (notification.nextRetryAt && notification.nextRetryAt > at) {
           // Persist redelivery before acknowledging an early copy; no backoff
