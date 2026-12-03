@@ -1,5 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises';
-import { deliveryEventSchema } from './event.js';
+import { newPoisonMessageEvent, type PoisonMessageEvent } from './event.js';
 import { createKafka, createKafkaPublisher } from './kafka.js';
 import type { MessagingConfig } from './config.js';
 import {
@@ -7,6 +7,7 @@ import {
   kafkaContext,
   kafkaDiagnostics,
 } from './diagnostics.js';
+import { classifyDeliveryError, parseDeliveryEvent } from './poison.js';
 import type { PrismaClient } from '../generated/prisma/client.js';
 import type { EmailProvider } from '../services/email-provider.js';
 import { createDeliveryRepository } from '../repositories/delivery-repository.js';
@@ -56,11 +57,17 @@ export async function runOutboxPublisher(
     await kafka?.close();
   }
 }
+export type DeadLetterPublisher = {
+  publish(event: PoisonMessageEvent): Promise<void>;
+  close?: () => Promise<void>;
+};
+
 export async function startDeliveryWorker(
   database: PrismaClient,
   config: MessagingConfig,
   provider: EmailProvider,
   signal: AbortSignal,
+  deadLetterTransport?: DeadLetterPublisher,
 ) {
   const repository = createDeliveryRepository(database, config.retry);
   const service = createDeliveryService(
@@ -68,6 +75,10 @@ export async function startDeliveryWorker(
     provider,
     config.claimLeaseMs,
   );
+  const ownedDlqPublisher = deadLetterTransport
+    ? undefined
+    : createKafkaPublisher(config);
+  const dlqPublisher = deadLetterTransport ?? ownedDlqPublisher!;
   const consumer = createKafka(config).consumer({
     groupId: config.groupId,
     sessionTimeout: 30_000,
@@ -182,9 +193,7 @@ export async function startDeliveryWorker(
         eachMessage: async ({ topic, partition, message, heartbeat }) => {
           while (!signal.aborted) {
             try {
-              const event = deliveryEventSchema.parse(
-                JSON.parse(message.value?.toString() ?? 'null'),
-              );
+              const event = parseDeliveryEvent(message.value);
               const result = await service.process(event);
               await heartbeat();
               if (result === 'busy') {
@@ -199,8 +208,56 @@ export async function startDeliveryWorker(
                 },
               ]);
               return;
-            } catch {
-              // Never acknowledge DB errors, malformed events, or uncertain writes.
+            } catch (error) {
+              const classified = classifyDeliveryError(error);
+              if (classified.kind === 'poison') {
+                const parsedTs = Number(message.timestamp);
+                const timestamp =
+                  Number.isFinite(parsedTs) && parsedTs > 0
+                    ? new Date(parsedTs).toISOString()
+                    : new Date().toISOString();
+                const quarantine = newPoisonMessageEvent({
+                  topic,
+                  partition,
+                  offset: message.offset,
+                  timestamp,
+                  errorCategory: classified.poison.category,
+                  ...classified.poison.identifiers,
+                });
+                console.error('Quarantining non-retriable delivery event', {
+                  topic,
+                  partition,
+                  offset: message.offset,
+                  errorCategory: classified.poison.category,
+                  ...classified.poison.identifiers,
+                });
+                try {
+                  await dlqPublisher.publish(quarantine);
+                  await heartbeat();
+                  await consumer.commitOffsets([
+                    {
+                      topic,
+                      partition,
+                      offset: (BigInt(message.offset) + 1n).toString(),
+                    },
+                  ]);
+                  return;
+                } catch (dlqError) {
+                  console.error(
+                    'Quarantine DLQ publication unavailable; retrying without committing offset',
+                    {
+                      topic,
+                      partition,
+                      offset: message.offset,
+                      ...kafkaDiagnostics(dlqError),
+                    },
+                  );
+                  await wait(1_000, signal);
+                  await heartbeat();
+                  continue;
+                }
+              }
+              // Never acknowledge transient DB errors, network timeouts, or unknown errors.
               console.error(
                 'Delivery event not acknowledged; retrying without an automatic resend',
               );
@@ -218,6 +275,7 @@ export async function startDeliveryWorker(
       ...kafkaDiagnostics(error),
     });
     clearInterval(timer);
+    await ownedDlqPublisher?.close();
     await consumer.disconnect();
     throw error;
   }
@@ -226,6 +284,7 @@ export async function startDeliveryWorker(
       clearInterval(timer);
       await consumer.stop();
       await recovery;
+      await ownedDlqPublisher?.close();
       await consumer.disconnect();
     },
     {
