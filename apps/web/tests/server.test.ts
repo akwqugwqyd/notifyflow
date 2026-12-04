@@ -105,7 +105,12 @@ it('proxies exact API paths, methods, body, origin, CSRF, cookies and idempotenc
     },
   });
   expect(response.body.headers.authorization).toBeUndefined();
-  expect(response.body.headers['x-forwarded-for']).toBeUndefined();
+  expect(response.body.headers['x-forwarded-for']).not.toBe(
+    'untrusted-client-input',
+  );
+  expect(response.body.headers['x-forwarded-for']).toMatch(
+    /^(127\.0\.0\.1|::ffff:127\.0\.0\.1|::1)$/,
+  );
   expect(response.headers['set-cookie']).toHaveLength(2);
   expect(response.headers['set-cookie']?.[0]).toContain(
     'Secure; SameSite=Strict; Path=/api',

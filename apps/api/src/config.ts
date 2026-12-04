@@ -47,4 +47,29 @@ export function readAdminConfig(env: NodeJS.ProcessEnv = process.env) {
   return { origin, passwordHash, secure };
 }
 
+export type TrustProxySetting = boolean | number | string;
+
+export function readTrustProxy(
+  env: NodeJS.ProcessEnv = process.env,
+): TrustProxySetting {
+  const raw = env.TRUST_PROXY;
+  if (raw === undefined || raw === '')
+    return 'loopback, linklocal, uniquelocal';
+  if (raw === 'false') return false;
+  if (/^[1-9]\d*$/.test(raw)) {
+    const hops = Number(raw);
+    if (Number.isSafeInteger(hops) && hops <= 10) return hops;
+  }
+  if (
+    /^(loopback|linklocal|uniquelocal)(,\s*(loopback|linklocal|uniquelocal))*$/.test(
+      raw,
+    )
+  ) {
+    return raw;
+  }
+  throw new Error(
+    'TRUST_PROXY must be false, a hop count (1-10), or trusted subnet names',
+  );
+}
+
 export type AdminConfig = ReturnType<typeof readAdminConfig>;
