@@ -15,6 +15,11 @@ import { getDatabase } from './database.js';
 import type { PrismaClient } from './generated/prisma/client.js';
 import { createAuth } from './middleware/auth.js';
 import {
+  createOrganizationRateLimiter,
+  readNotificationRateLimitConfig,
+  type RateLimitConfig,
+} from './middleware/rate-limit.js';
+import {
   readAdminConfig,
   readTrustProxy,
   type AdminConfig,
@@ -29,12 +34,16 @@ export function createApp(
     notificationService?: NotificationService;
     creationStatus?: 201 | 202;
     getAdminConfig?: () => AdminConfig;
+    notificationRateLimit?: RateLimitConfig;
     trustProxy?: TrustProxySetting;
   } = {},
 ) {
   const getClient = options.getClient ?? getDatabase;
   const app = express();
   const auth = createAuth(getClient, options.getAdminConfig ?? readAdminConfig);
+  const createLimiter = createOrganizationRateLimiter(
+    options.notificationRateLimit ?? readNotificationRateLimitConfig(),
+  );
   app.disable('x-powered-by');
   app.set('trust proxy', options.trustProxy ?? readTrustProxy());
   app.use(requestLogger);
@@ -66,6 +75,7 @@ export function createApp(
       options.notificationService ??
         createNotificationService(createNotificationRepository(getClient)),
       options.creationStatus ?? 202,
+      createLimiter,
     ),
   );
   app.use(notFound);
