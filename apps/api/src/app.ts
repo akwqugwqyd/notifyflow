@@ -4,6 +4,7 @@ import { notFound } from './middleware/not-found.js';
 import { requestLogger } from './middleware/request-logger.js';
 import { createHealthRouter } from './routes/health.js';
 import { checkDatabaseReady } from './services/readiness.js';
+import { renderPrometheusMetrics } from './services/metrics.js';
 import { createNotificationRepository } from './repositories/notification-repository.js';
 import { createNotificationRouter } from './routes/notifications.js';
 import {
@@ -40,7 +41,12 @@ export function createApp(
     next();
   });
   app.use(express.json({ limit: '100kb' }));
-  app.use(createHealthRouter(() => checkDatabaseReady(getClient())));
+  app.use(
+    createHealthRouter(
+      () => checkDatabaseReady(getClient()),
+      () => renderPrometheusMetrics(getClient()),
+    ),
+  );
   app.use(
     '/api',
     createManagementRouter(createManagementRepository(getClient), auth),
