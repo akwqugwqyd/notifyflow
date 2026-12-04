@@ -200,6 +200,15 @@ export async function startDeliveryWorker(
                 await wait(250, signal);
                 continue;
               }
+              console.info(
+                JSON.stringify({
+                  event: 'delivery_event_handled',
+                  notificationId: event.notificationId,
+                  organizationId: event.organizationId,
+                  eventId: event.eventId,
+                  outcome: result,
+                }),
+              );
               await consumer.commitOffsets([
                 {
                   topic,

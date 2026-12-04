@@ -4,6 +4,7 @@ import { notFound } from './middleware/not-found.js';
 import { requestLogger } from './middleware/request-logger.js';
 import { createHealthRouter } from './routes/health.js';
 import { checkDatabaseReady } from './services/readiness.js';
+import { renderPrometheusMetrics } from './services/metrics.js';
 import { createNotificationRepository } from './repositories/notification-repository.js';
 import { createNotificationRouter } from './routes/notifications.js';
 import {
@@ -18,7 +19,12 @@ import {
   readNotificationRateLimitConfig,
   type RateLimitConfig,
 } from './middleware/rate-limit.js';
-import { readAdminConfig, type AdminConfig } from './config.js';
+import {
+  readAdminConfig,
+  readTrustProxy,
+  type AdminConfig,
+  type TrustProxySetting,
+} from './config.js';
 import { createManagementRouter } from './routes/management.js';
 import { createManagementRepository } from './repositories/management-repository.js';
 
@@ -29,6 +35,7 @@ export function createApp(
     creationStatus?: 201 | 202;
     getAdminConfig?: () => AdminConfig;
     notificationRateLimit?: RateLimitConfig;
+    trustProxy?: TrustProxySetting;
   } = {},
 ) {
   const getClient = options.getClient ?? getDatabase;
@@ -38,6 +45,7 @@ export function createApp(
     options.notificationRateLimit ?? readNotificationRateLimitConfig(),
   );
   app.disable('x-powered-by');
+  app.set('trust proxy', options.trustProxy ?? readTrustProxy());
   app.use(requestLogger);
   app.use((_req, res, next) => {
     res.set({
@@ -49,7 +57,12 @@ export function createApp(
     next();
   });
   app.use(express.json({ limit: '100kb' }));
-  app.use(createHealthRouter(() => checkDatabaseReady(getClient())));
+  app.use(
+    createHealthRouter(
+      () => checkDatabaseReady(getClient()),
+      () => renderPrometheusMetrics(getClient()),
+    ),
+  );
   app.use(
     '/api',
     createManagementRouter(createManagementRepository(getClient), auth),

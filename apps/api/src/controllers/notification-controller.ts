@@ -28,6 +28,19 @@ export function createNotificationController(
       organizationId(res),
       key,
     );
+    console.info(
+      JSON.stringify({
+        event: 'notification_accepted',
+        requestId:
+          typeof res.locals.requestId === 'string'
+            ? res.locals.requestId
+            : undefined,
+        notificationId: notification.id,
+        organizationId: notification.organizationId,
+        status: notification.status,
+        created,
+      }),
+    );
     res
       .location(`/api/v1/notifications/${notification.id}`)
       .status(created ? creationStatus : 200)

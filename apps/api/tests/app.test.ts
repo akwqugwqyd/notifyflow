@@ -81,10 +81,26 @@ describe('request handling', () => {
     expect(console.info).toHaveBeenCalledOnce();
     const entry = vi.mocked(console.info).mock.calls[0]?.[0] as string;
     expect(JSON.parse(entry)).toEqual({
+      requestId: expect.any(String),
       method: 'POST',
       path: '/does-not-exist',
       statusCode: 404,
       durationMs: expect.any(Number),
+    });
+  });
+
+  it('propagates a valid X-Request-Id header into response headers and logs', async () => {
+    const response = await request(app)
+      .get('/health')
+      .set('X-Request-Id', 'req-trace-123')
+      .expect(200);
+    expect(response.headers['x-request-id']).toBe('req-trace-123');
+    const entry = vi.mocked(console.info).mock.calls[0]?.[0] as string;
+    expect(JSON.parse(entry)).toMatchObject({
+      requestId: 'req-trace-123',
+      method: 'GET',
+      path: '/health',
+      statusCode: 200,
     });
   });
 });
