@@ -122,6 +122,7 @@ app.use(
     getAdminConfig: () => {
       throw new Error('Administrator login is disabled in benchmarks');
     },
+    notificationRateLimit: { max: 0, windowMs: 60_000 },
     ...(config.architecture === 'sync'
       ? {
           notificationService: createSynchronousService(
