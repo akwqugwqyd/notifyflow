@@ -3,6 +3,7 @@ name: CI
 on:
   push:
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -25,6 +26,53 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run format:check
+      - name: Production dependency audit
+        run: npm audit --omit=dev --audit-level=high
+        continue-on-error: true
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v3
+      - name: Build API & delivery-runtime image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: infra/railway/Dockerfile.api
+          push: false
+          load: true
+          tags: notifyflow-api:ci
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,mode=max,scope=api
+      - name: Build web gateway image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: infra/railway/Dockerfile.web
+          push: false
+          load: true
+          tags: notifyflow-web:ci
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,mode=max,scope=web
+      - name: Verify web static assets in image
+        run: |
+          docker run --rm --entrypoint test notifyflow-web:ci -f /app/apps/web/dist/index.html
+          docker run --rm --entrypoint test notifyflow-web:ci -f /app/apps/web/dist/images/workspace-preview.png
+          docker run --rm --entrypoint test notifyflow-web:ci -f /app/apps/web/dist/fonts/manrope-variable.ttf
+      - name: Build Kafka image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: infra/railway/Dockerfile.kafka
+          push: false
+          load: true
+          tags: notifyflow-kafka:ci
+          cache-from: type=gha,scope=kafka
+          cache-to: type=gha,mode=max,scope=kafka
 
   database-integration:
     runs-on: ubuntu-latest
