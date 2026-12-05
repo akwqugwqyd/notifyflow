@@ -191,13 +191,16 @@ export async function startDeliveryWorker(
         autoCommit: false,
         partitionsConsumedConcurrently: config.concurrency,
         eachMessage: async ({ topic, partition, message, heartbeat }) => {
+          let busyDelayMs = 250;
           while (!signal.aborted) {
             try {
               const event = parseDeliveryEvent(message.value);
               const result = await service.process(event);
               await heartbeat();
               if (result === 'busy') {
-                await wait(250, signal);
+                await wait(busyDelayMs, signal);
+                await heartbeat();
+                busyDelayMs = Math.min(2_000, busyDelayMs * 2);
                 continue;
               }
               console.info(

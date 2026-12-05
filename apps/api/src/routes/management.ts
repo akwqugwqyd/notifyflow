@@ -89,5 +89,49 @@ export function createManagementRouter(
       data: await repository.createTemplate(organizationId(res), input),
     });
   });
+  router.post(
+    '/v1/notifications/:id/reconcile',
+    auth.authenticate,
+    auth.requireAdmin,
+    auth.requireOrganization,
+    async (req, res) => {
+      const id = z.uuid().parse(req.params.id);
+      const input = z
+        .strictObject({
+          outcome: z.enum(['SENT', 'FAILED']),
+          providerMessageId: z
+            .string()
+            .trim()
+            .regex(/^[a-zA-Z0-9_-]{1,255}$/, 'Invalid provider message ID')
+            .optional(),
+          note: z
+            .string()
+            .trim()
+            .min(1)
+            .max(500)
+            .refine(
+              (value) => !value.includes('\0'),
+              'Must not contain null characters',
+            )
+            .optional(),
+        })
+        .parse(req.body);
+      const orgId = organizationId(res);
+      const updated = await repository.reconcileUnknown(orgId, id, input);
+      console.info(
+        JSON.stringify({
+          event: 'notification_reconciled',
+          requestId:
+            typeof res.locals.requestId === 'string'
+              ? res.locals.requestId
+              : undefined,
+          notificationId: updated.id,
+          organizationId: orgId,
+          outcome: input.outcome,
+        }),
+      );
+      res.json({ data: updated });
+    },
+  );
   return router;
 }
