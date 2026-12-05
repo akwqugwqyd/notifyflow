@@ -140,3 +140,13 @@ it('logs the connect stage and preserves its error if cleanup fails too', async 
     'private',
   );
 });
+
+it('validates outbox retention configuration', () => {
+  expect(readMessagingConfig({}).outboxRetentionHours).toBe(168);
+  expect(
+    readMessagingConfig({ OUTBOX_RETENTION_HOURS: '0' }).outboxRetentionHours,
+  ).toBe(0);
+  expect(() => readMessagingConfig({ OUTBOX_RETENTION_HOURS: '-1' })).toThrow(
+    'Invalid OUTBOX_RETENTION_HOURS',
+  );
+});

@@ -42,6 +42,25 @@ export function createOutboxRepository(
         "availableAt"=GREATEST("availableAt",clock_timestamp()+INTERVAL '1 second')
         WHERE "id"=${id}::uuid AND "lockToken"=${token}::uuid AND "status"='PENDING'`;
     },
+    async prunePublished(retentionMs: number, limit = 500) {
+      if (retentionMs <= 0) return 0;
+      return database.$executeRaw`
+        DELETE FROM "OutboxEvent"
+        WHERE "id" IN (
+          SELECT o."id" FROM "OutboxEvent" o
+          WHERE o."status" = 'PUBLISHED'
+            AND o."publishedAt" IS NOT NULL
+            AND o."publishedAt" < clock_timestamp() - ${retentionMs} * INTERVAL '1 millisecond'
+            AND (${organizationId ?? null}::uuid IS NULL OR o."organizationId" = ${organizationId ?? null}::uuid)
+            AND NOT EXISTS (
+              SELECT 1 FROM "Notification" n
+              WHERE n."id" = o."notificationId"
+                AND n."status" IN ('PENDING', 'PROCESSING')
+            )
+          ORDER BY o."publishedAt" ASC
+          LIMIT ${limit}
+        )`;
+    },
   };
 }
 export type OutboxRepository = ReturnType<typeof createOutboxRepository>;

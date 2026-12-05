@@ -33,13 +33,24 @@ export async function runOutboxPublisher(
   organizationId?: string,
 ) {
   const kafka = transport ? undefined : createKafkaPublisher(config);
+  const outboxRepository = createOutboxRepository(database, organizationId);
   const service = createOutboxService(
-    createOutboxRepository(database, organizationId),
+    outboxRepository,
     transport ?? kafka!,
     config.outboxLeaseMs,
   );
+  const retentionMs = config.outboxRetentionHours * 60 * 60 * 1000;
+  let lastPruneAt = 0;
   try {
     while (!signal.aborted) {
+      if (retentionMs > 0 && Date.now() - lastPruneAt >= 300_000) {
+        lastPruneAt = Date.now();
+        await outboxRepository
+          .prunePublished(retentionMs)
+          .catch(() =>
+            console.error('Outbox retention cleanup unavailable; will retry'),
+          );
+      }
       try {
         if (!(await service.publishOne())) await wait(config.pollMs, signal);
       } catch (error) {

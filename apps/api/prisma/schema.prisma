@@ -148,5 +148,7 @@ model OutboxEvent {
   publicationAttempts Int @default(0)
   lastError String? @db.VarChar(80)
   @@index([status, availableAt, createdAt])
+  @@index([status, publishedAt])
+  @@index([eventType, attemptNumber])
   @@unique([notificationId, eventType, attemptNumber])
 }
