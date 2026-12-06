@@ -515,4 +515,90 @@ describe('authenticated MVP against isolated PostgreSQL', () => {
       await unavailable.$disconnect();
     }
   });
+
+  it('allows administrators to reconcile UNKNOWN notifications once without resending and blocks API keys or cross-tenant calls', async () => {
+    const key = await newKey(org);
+    const unknownNotif = await database.notification.create({
+      data: {
+        ...payload,
+        channel: 'EMAIL',
+        organizationId: org,
+        status: 'UNKNOWN',
+        attemptCount: 1,
+        attempts: {
+          create: {
+            attemptNumber: 1,
+            status: 'UNKNOWN',
+            errorCode: 'PROVIDER_OUTCOME_UNKNOWN',
+            errorMessage: 'Timeout after invocation',
+          },
+        },
+      },
+    });
+    const outboxBefore = await database.outboxEvent.count({
+      where: { notificationId: unknownNotif.id },
+    });
+
+    // API keys cannot reconcile notifications.
+    await request(app)
+      .post(`/api/v1/notifications/${unknownNotif.id}/reconcile`)
+      .set('Authorization', `Bearer ${key.rawKey}`)
+      .send({ outcome: 'SENT' })
+      .expect(403);
+
+    // Cross-tenant reconciliation is rejected.
+    await request(app)
+      .post(`/api/v1/notifications/${unknownNotif.id}/reconcile`)
+      .set('Cookie', cookie)
+      .set('Origin', origin)
+      .set('X-CSRF-Token', csrfToken)
+      .set('X-Organization-Id', otherOrg)
+      .send({ outcome: 'SENT' })
+      .expect(404);
+
+    // Admin reconciles UNKNOWN -> SENT with providerMessageId and note.
+    const reconciled = await request(app)
+      .post(`/api/v1/notifications/${unknownNotif.id}/reconcile`)
+      .set('Cookie', cookie)
+      .set('Origin', origin)
+      .set('X-CSRF-Token', csrfToken)
+      .set('X-Organization-Id', org)
+      .send({
+        outcome: 'SENT',
+        providerMessageId: 're_verified_123',
+        note: 'Confirmed accepted in Resend dashboard',
+      })
+      .expect(200);
+
+    expect(reconciled.body.data.status).toBe('SENT');
+    expect(reconciled.body.data.attempts).toHaveLength(2);
+    expect(reconciled.body.data.attempts[0]).toMatchObject({
+      attemptNumber: 1,
+      status: 'UNKNOWN',
+    });
+    expect(reconciled.body.data.attempts[1]).toMatchObject({
+      attemptNumber: 2,
+      status: 'SENT',
+      provider: 'manual_reconcile',
+      providerMessageId: 're_verified_123',
+    });
+
+    // Reconciling a non-UNKNOWN notification is rejected with 409.
+    await request(app)
+      .post(`/api/v1/notifications/${unknownNotif.id}/reconcile`)
+      .set('Cookie', cookie)
+      .set('Origin', origin)
+      .set('X-CSRF-Token', csrfToken)
+      .set('X-Organization-Id', org)
+      .send({ outcome: 'FAILED' })
+      .expect(409);
+
+    // Zero new outbox events were created (never triggers an automatic resend).
+    expect(
+      await database.outboxEvent.count({
+        where: { notificationId: unknownNotif.id },
+      }),
+    ).toBe(outboxBefore);
+    expect(send).not.toHaveBeenCalled();
+  });
 });

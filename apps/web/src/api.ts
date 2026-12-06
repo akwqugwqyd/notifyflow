@@ -81,6 +81,11 @@ export type CreateTemplateRequest = {
 };
 export type CreateOrganizationRequest = { name: string };
 export type CreateApiKeyRequest = { name: string };
+export type ReconcileNotificationRequest = {
+  outcome: 'SENT' | 'FAILED';
+  providerMessageId?: string;
+  note?: string;
+};
 export type LoginRequest = { password: string };
 export type Session = { authenticated: true; csrfToken: string };
 export class ApiError extends Error {

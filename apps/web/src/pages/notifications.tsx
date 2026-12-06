@@ -11,6 +11,7 @@ import {
   type Envelope,
   type Notification,
   type Page,
+  type ReconcileNotificationRequest,
   type Stats,
   type Template,
 } from '../api';
@@ -608,6 +609,44 @@ export function NotificationDetails() {
   const latest = data?.attempts?.toSorted(
     (a, b) => b.attemptNumber - a.attemptNumber,
   )[0];
+  const [reconcileOutcome, setReconcileOutcome] = useState<'SENT' | 'FAILED'>(
+    'SENT',
+  );
+  const [providerMessageId, setProviderMessageId] = useState('');
+  const [reconcileNote, setReconcileNote] = useState('');
+  const [reconcileError, setReconcileError] = useState('');
+  const [reconciling, setReconciling] = useState(false);
+
+  async function reconcile(event: FormEvent) {
+    event.preventDefault();
+    if (!organization || !data) return;
+    setReconcileError('');
+    setReconciling(true);
+    try {
+      const body: ReconcileNotificationRequest = {
+        outcome: reconcileOutcome,
+        ...(reconcileOutcome === 'SENT' && providerMessageId.trim()
+          ? { providerMessageId: providerMessageId.trim() }
+          : {}),
+        ...(reconcileNote.trim() ? { note: reconcileNote.trim() } : {}),
+      };
+      await api<Envelope<Notification>>(
+        `/v1/notifications/${data.id}/reconcile`,
+        {
+          method: 'POST',
+          organizationId: organization.id,
+          body,
+        },
+      );
+      setProviderMessageId('');
+      setReconcileNote('');
+      reload();
+    } catch (err) {
+      setReconcileError((err as Error).message);
+    } finally {
+      setReconciling(false);
+    }
+  }
   return (
     <>
       <Link className="back-link" to={from}>
@@ -659,10 +698,61 @@ export function NotificationDetails() {
               </p>
             </div>
             {data.status === 'UNKNOWN' ? (
-              <div role="alert" className="notice unknown">
-                Provider acceptance could not be determined. Reconcile this
-                delivery manually; resending may send another email.
-              </div>
+              <>
+                <div role="alert" className="notice unknown">
+                  Provider acceptance could not be determined. Reconcile this
+                  delivery manually; resending may send another email.
+                </div>
+                <form
+                  className="reconcile-form"
+                  onSubmit={reconcile}
+                  aria-label="Reconcile unknown outcome"
+                >
+                  <label htmlFor="reconcile-outcome">Verified outcome</label>
+                  <select
+                    id="reconcile-outcome"
+                    value={reconcileOutcome}
+                    onChange={(event) =>
+                      setReconcileOutcome(
+                        event.target.value as 'SENT' | 'FAILED',
+                      )
+                    }
+                  >
+                    <option value="SENT">Sent (accepted by provider)</option>
+                    <option value="FAILED">Failed (not accepted)</option>
+                  </select>
+                  {reconcileOutcome === 'SENT' && (
+                    <>
+                      <label htmlFor="reconcile-provider-id">
+                        Provider message ID (optional)
+                      </label>
+                      <input
+                        id="reconcile-provider-id"
+                        value={providerMessageId}
+                        onChange={(event) =>
+                          setProviderMessageId(event.target.value)
+                        }
+                        placeholder="e.g. re_123abc"
+                        maxLength={255}
+                      />
+                    </>
+                  )}
+                  <label htmlFor="reconcile-note">
+                    Reconciliation note (optional)
+                  </label>
+                  <input
+                    id="reconcile-note"
+                    value={reconcileNote}
+                    onChange={(event) => setReconcileNote(event.target.value)}
+                    placeholder="Verified in provider dashboard"
+                    maxLength={500}
+                  />
+                  <ErrorMessage error={reconcileError} />
+                  <button type="submit" disabled={reconciling}>
+                    {reconciling ? 'Recording…' : 'Record outcome'}
+                  </button>
+                </form>
+              </>
             ) : data.status === 'SENT' ? (
               <p className="small">
                 Accepted by provider. Inbox delivery is not confirmed.

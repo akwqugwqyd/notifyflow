@@ -489,4 +489,90 @@ describe('dashboard connected through the centralized API client', () => {
     );
     expect(screen.getByLabelText('Status')).toHaveValue('');
   });
+
+  it('reconciles an UNKNOWN notification from the details page with CSRF and tenant scope', async () => {
+    const fallback = fetcher.getMockImplementation()!;
+    let currentStatus: 'UNKNOWN' | 'SENT' = 'UNKNOWN';
+    fetcher.mockImplementation(async (url, options) => {
+      if (url === '/api/v1/notifications/n-unknown') {
+        return Response.json({
+          data: {
+            id: 'n-unknown',
+            organizationId: 'org-1',
+            recipient: 'u@example.com',
+            subject: 'Uncertain delivery',
+            message: 'Body',
+            channel: 'EMAIL',
+            status: currentStatus,
+            attemptCount: 1,
+            maxAttempts: 3,
+            nextRetryAt: null,
+            exhaustedAt: null,
+            createdAt: '2026-10-18T12:00:00Z',
+            updatedAt: '2026-10-18T12:00:05Z',
+            attempts: [
+              {
+                id: 'a-1',
+                attemptNumber: 1,
+                status: 'UNKNOWN',
+                provider: 'resend',
+                providerMessageId: null,
+                providerResponse: null,
+                errorCode: 'PROVIDER_OUTCOME_UNKNOWN',
+                errorMessage: 'Timeout',
+                startedAt: '2026-10-18T12:00:00Z',
+                finishedAt: '2026-10-18T12:00:05Z',
+                providerStartedAt: '2026-10-18T12:00:01Z',
+              },
+            ],
+          },
+        });
+      }
+      if (url === '/api/v1/notifications/n-unknown/reconcile') {
+        currentStatus = 'SENT';
+        return Response.json({ data: { id: 'n-unknown', status: 'SENT' } });
+      }
+      return fallback(url, options);
+    });
+
+    mount('/notifications/n-unknown');
+    const form = await screen.findByRole('form', {
+      name: 'Reconcile unknown outcome',
+    });
+    const user = userEvent.setup();
+    await user.type(
+      within(form).getByLabelText('Provider message ID (optional)'),
+      're_verified_456',
+    );
+    await user.type(
+      within(form).getByLabelText('Reconciliation note (optional)'),
+      'Confirmed in Resend',
+    );
+    await user.click(
+      within(form).getByRole('button', { name: 'Record outcome' }),
+    );
+
+    await waitFor(() =>
+      expect(fetcher).toHaveBeenCalledWith(
+        '/api/v1/notifications/n-unknown/reconcile',
+        expect.objectContaining({
+          method: 'POST',
+          headers: expect.objectContaining({
+            'X-CSRF-Token': 'csrf-test',
+            'X-Organization-Id': 'org-1',
+          }),
+          body: JSON.stringify({
+            outcome: 'SENT',
+            providerMessageId: 're_verified_456',
+            note: 'Confirmed in Resend',
+          }),
+        }),
+      ),
+    );
+    expect(
+      await screen.findByText(
+        'Accepted by provider. Inbox delivery is not confirmed.',
+      ),
+    ).toBeInTheDocument();
+  });
 });
