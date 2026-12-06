@@ -47,6 +47,7 @@ export function readMessagingConfig(env: NodeJS.ProcessEnv = process.env) {
     claimLeaseMs: integer('WORKER_CLAIM_LEASE_MS', 60_000, 30_000, 600_000),
     outboxLeaseMs: integer('OUTBOX_LEASE_MS', 60_000, 30_000, 600_000),
     pollMs: integer('OUTBOX_POLL_MS', 500, 100, 10_000),
+    outboxRetentionHours: integer('OUTBOX_RETENTION_HOURS', 168, 0, 8_760),
   };
 }
 export type MessagingConfig = ReturnType<typeof readMessagingConfig>;

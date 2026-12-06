@@ -281,4 +281,103 @@ describe('durable asynchronous delivery against isolated PostgreSQL', () => {
     expect(await repository.detectStale(60_000)).toBe(0);
     expect(send).not.toHaveBeenCalled();
   });
+
+  it('prunes only expired PUBLISHED outbox events for terminal notifications and preserves active work', async () => {
+    const expiredSent = await createNotificationRepository(
+      () => database,
+    ).create({
+      organizationId,
+      recipient: 'expired-sent@example.com',
+      subject: 'Expired sent',
+      message: 'Body',
+      channel: 'EMAIL',
+    });
+    const recentSent = await createNotificationRepository(
+      () => database,
+    ).create({
+      organizationId,
+      recipient: 'recent-sent@example.com',
+      subject: 'Recent sent',
+      message: 'Body',
+      channel: 'EMAIL',
+    });
+    const expiredPendingNotif = await createNotificationRepository(
+      () => database,
+    ).create({
+      organizationId,
+      recipient: 'pending-notif@example.com',
+      subject: 'Pending notification',
+      message: 'Body',
+      channel: 'EMAIL',
+    });
+    const pendingOutbox = await createNotificationRepository(
+      () => database,
+    ).create({
+      organizationId,
+      recipient: 'pending-outbox@example.com',
+      subject: 'Pending outbox',
+      message: 'Body',
+      channel: 'EMAIL',
+    });
+
+    await database.notification.update({
+      where: { id: expiredSent.notification.id },
+      data: { status: 'SENT' },
+    });
+    await database.outboxEvent.updateMany({
+      where: { notificationId: expiredSent.notification.id },
+      data: {
+        status: 'PUBLISHED',
+        publishedAt: new Date(Date.now() - 2 * 60 * 60 * 1000),
+      },
+    });
+
+    await database.notification.update({
+      where: { id: recentSent.notification.id },
+      data: { status: 'SENT' },
+    });
+    await database.outboxEvent.updateMany({
+      where: { notificationId: recentSent.notification.id },
+      data: { status: 'PUBLISHED', publishedAt: new Date() },
+    });
+
+    // Notification still PENDING even though outbox row was marked PUBLISHED long ago.
+    await database.outboxEvent.updateMany({
+      where: { notificationId: expiredPendingNotif.notification.id },
+      data: {
+        status: 'PUBLISHED',
+        publishedAt: new Date(Date.now() - 2 * 60 * 60 * 1000),
+      },
+    });
+
+    // Concurrent claim of pendingOutbox alongside prunePublished.
+    const [pruned, claimed] = await Promise.all([
+      outbox.prunePublished(60 * 60 * 1000, 100),
+      outbox.claim(30_000),
+    ]);
+
+    expect(pruned).toBe(1);
+    expect(claimed?.notificationId).toBe(pendingOutbox.notification.id);
+
+    expect(
+      await database.outboxEvent.count({
+        where: { notificationId: expiredSent.notification.id },
+      }),
+    ).toBe(0);
+    expect(
+      await database.outboxEvent.count({
+        where: { notificationId: recentSent.notification.id },
+      }),
+    ).toBe(1);
+    expect(
+      await database.outboxEvent.count({
+        where: { notificationId: expiredPendingNotif.notification.id },
+      }),
+    ).toBe(1);
+    expect(
+      await database.outboxEvent.count({
+        where: { notificationId: pendingOutbox.notification.id },
+      }),
+    ).toBe(1);
+  });
 });
