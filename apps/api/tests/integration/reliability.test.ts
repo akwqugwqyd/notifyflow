@@ -637,4 +637,144 @@ describe('durable retries and safe failure recovery', () => {
     expect((await stored(job.id)).status).toBe('SENT');
     expect(send).toHaveBeenCalledOnce();
   });
+
+  it('retries transient finish() DB failures after provider success without resending', async () => {
+    const job = await accept();
+    send.mockResolvedValue(success);
+    let attempts = 0;
+    const wrappedRepo: typeof repository = {
+      ...repository,
+      async finish(...args) {
+        attempts++;
+        if (attempts <= 2) {
+          throw Object.assign(new Error('Synthetic ECONNRESET'), {
+            code: 'ECONNRESET',
+          });
+        }
+        return repository.finish(...args);
+      },
+    };
+    const retryingService = createDeliveryService(
+      wrappedRepo,
+      { send },
+      60_000,
+      { finishMaxAttempts: 3, finishRetryBaseMs: 10 },
+    );
+
+    expect(await retryingService.process(job.event)).toBe('done');
+    expect(attempts).toBe(3);
+    expect(send).toHaveBeenCalledOnce();
+    const row = await stored(job.id);
+    expect(row.status).toBe('SENT');
+    expect(row.attempts).toHaveLength(1);
+    expect(row.attempts[0]).toMatchObject({
+      status: 'SENT',
+      providerMessageId: 'mock-accepted',
+    });
+  });
+
+  it('retries transient finish() DB failures after permanent provider failure without resending', async () => {
+    const job = await accept();
+    send.mockResolvedValue({
+      ok: false,
+      errorCode: 'PROVIDER_HTTP_422',
+      errorMessage: 'Synthetic invalid recipient',
+      httpStatus: 422,
+    });
+    let attempts = 0;
+    const wrappedRepo: typeof repository = {
+      ...repository,
+      async finish(...args) {
+        attempts++;
+        if (attempts === 1) {
+          throw Object.assign(new Error('Synthetic ETIMEDOUT'), {
+            code: 'ETIMEDOUT',
+          });
+        }
+        return repository.finish(...args);
+      },
+    };
+    const retryingService = createDeliveryService(
+      wrappedRepo,
+      { send },
+      60_000,
+      { finishMaxAttempts: 3, finishRetryBaseMs: 10 },
+    );
+
+    expect(await retryingService.process(job.event)).toBe('done');
+    expect(attempts).toBe(2);
+    expect(send).toHaveBeenCalledOnce();
+    const row = await stored(job.id);
+    expect(row.status).toBe('FAILED');
+    expect(row.attempts[0]?.status).toBe('FAILED');
+  });
+
+  it('stops retrying finish() if the claim token was invalidated by stale recovery', async () => {
+    const job = await accept();
+    send.mockResolvedValue(success);
+    let attempts = 0;
+    const wrappedRepo: typeof repository = {
+      ...repository,
+      async finish(notificationId, orgId, attemptId, token, result) {
+        attempts++;
+        if (attempts === 1) {
+          await expire(job.id);
+          await repository.detectStale(60_000);
+          throw Object.assign(new Error('Synthetic ECONNREFUSED'), {
+            code: 'ECONNREFUSED',
+          });
+        }
+        return repository.finish(
+          notificationId,
+          orgId,
+          attemptId,
+          token,
+          result,
+        );
+      },
+    };
+    const retryingService = createDeliveryService(
+      wrappedRepo,
+      { send },
+      60_000,
+      { finishMaxAttempts: 3, finishRetryBaseMs: 10 },
+    );
+
+    expect(await retryingService.process(job.event)).toBe('done');
+    expect(attempts).toBe(2);
+    expect(send).toHaveBeenCalledOnce();
+    expect((await stored(job.id)).status).toBe('UNKNOWN');
+  });
+
+  it('preserves conservative UNKNOWN recovery when transient finish() retries are exhausted', async () => {
+    const job = await accept();
+    send.mockResolvedValue(success);
+    let attempts = 0;
+    const wrappedRepo: typeof repository = {
+      ...repository,
+      async finish() {
+        attempts++;
+        throw Object.assign(new Error('Synthetic ECONNRESET'), {
+          code: 'ECONNRESET',
+        });
+      },
+    };
+    const retryingService = createDeliveryService(
+      wrappedRepo,
+      { send },
+      60_000,
+      { finishMaxAttempts: 3, finishRetryBaseMs: 10 },
+    );
+
+    await expect(retryingService.process(job.event)).rejects.toThrow(
+      'Synthetic ECONNRESET',
+    );
+    expect(attempts).toBe(3);
+    expect(send).toHaveBeenCalledOnce();
+    expect((await stored(job.id)).status).toBe('PROCESSING');
+
+    await expire(job.id);
+    await repository.detectStale(60_000);
+    expect((await stored(job.id)).status).toBe('UNKNOWN');
+  });
 });

@@ -1,12 +1,62 @@
+import { setTimeout as delay } from 'node:timers/promises';
+import { Prisma } from '../generated/prisma/client.js';
 import type { DeliveryEvent } from '../messaging/event.js';
 import type { DeliveryRepository } from '../repositories/delivery-repository.js';
 import type { EmailProvider, DeliveryResult } from './email-provider.js';
+
+const transientPrismaCodes = new Set([
+  'P1001',
+  'P1002',
+  'P1008',
+  'P1017',
+  'P2024',
+  'P2034',
+  'P2037',
+]);
+
+const transientSocketCodes = new Set([
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'ETIMEDOUT',
+  'EPIPE',
+  'EAI_AGAIN',
+  'ENOTFOUND',
+]);
+
+export function isTransientDatabaseError(error: unknown): boolean {
+  if (error instanceof Prisma.PrismaClientInitializationError) return true;
+  if (
+    error instanceof Prisma.PrismaClientKnownRequestError &&
+    transientPrismaCodes.has(error.code)
+  ) {
+    return true;
+  }
+  if (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    typeof error.code === 'string' &&
+    transientSocketCodes.has(error.code)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export type DeliveryServiceOptions = {
+  finishMaxAttempts?: number;
+  finishRetryBaseMs?: number;
+};
 
 export function createDeliveryService(
   repository: DeliveryRepository,
   provider: EmailProvider,
   claimLeaseMs = 60_000,
+  options: DeliveryServiceOptions = {},
 ) {
+  const finishMaxAttempts = options.finishMaxAttempts ?? 3;
+  const finishRetryBaseMs = options.finishRetryBaseMs ?? 250;
+
   return {
     async process(event: DeliveryEvent) {
       const claim = await repository.claim(event);
@@ -32,16 +82,28 @@ export function createDeliveryService(
             'Provider outcome is unknown. Manual reconciliation required; no automatic resend.',
         };
       }
-      // If persistence fails, the Kafka offset is NOT committed. A replay sees
-      // PROCESSING, never calls the provider again, and waits for stale detection.
-      await repository.finish(
-        claim.notification.id,
-        claim.notification.organizationId,
-        claim.attempt.id,
-        claim.token,
-        result,
-      );
-      return 'done' as const;
+      // Retry transient finish() DB failures while claim.token is still valid so
+      // a confirmed provider outcome is not lost to UNKNOWN. Never re-invoke provider.
+      for (let attempt = 1; ; attempt++) {
+        try {
+          await repository.finish(
+            claim.notification.id,
+            claim.notification.organizationId,
+            claim.attempt.id,
+            claim.token,
+            result,
+          );
+          return 'done' as const;
+        } catch (error) {
+          if (
+            attempt >= finishMaxAttempts ||
+            !isTransientDatabaseError(error)
+          ) {
+            throw error;
+          }
+          await delay(finishRetryBaseMs * 2 ** (attempt - 1));
+        }
+      }
     },
   };
 }
