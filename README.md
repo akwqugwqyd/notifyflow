@@ -11,10 +11,13 @@ React 19, Vite, Tailwind CSS, Zod, Vitest, Supertest, React Testing Library,
 Playwright, Apache Kafka 3.9.1, and KafkaJS 2.2.4. One npm-workspaces lockfile and one modular monolith with API, publisher, and worker processes.
 
 - Organization isolation and revocable, hashed API keys with one-time raw display.
-- Expiring HTTP-only administrator sessions with CSRF and origin protection.
-- EMAIL creation, paginated/filterable history, details and real dashboard counts.
-- Concurrent API/worker idempotency, transactional outbox, Kafka delivery, and persisted attempts.
-- Bounded transient-failure retries, persisted backoff, dead-letter events and safe claim recovery.
+- Expiring HTTP-only administrator sessions with CSRF, origin protection, and trusted proxy client-IP forwarding (`TRUST_PROXY`).
+- Per-organization notification rate limiting (`NOTIFICATION_RATE_LIMIT_MAX`, `NOTIFICATION_RATE_LIMIT_WINDOW_MS`) and `X-Request-Id` correlation.
+- EMAIL creation, paginated/filterable history, details, and real dashboard counts.
+- Concurrent API/worker idempotency, transactional outbox with configurable retention (`OUTBOX_RETENTION_HOURS`), Kafka delivery, and persisted attempts.
+- Bounded transient-failure retries, transient `finish()` DB retry recovery, sanitized poison-message quarantine (`notification.delivery.poison.v1`), dead-letter events, and safe claim recovery.
+- Admin-only manual reconciliation for `UNKNOWN` notifications (`POST /api/v1/notifications/:id/reconcile`) with preserved audit history.
+- Operational `/health`, `/ready` (coalesced dependency probes), and Prometheus `/metrics` (5s cache, 4s query timeout, coalesced collection).
 - Reusable plain text templates and a responsive administration dashboard.
 
 ```mermaid
@@ -78,6 +81,10 @@ in an existing volume; preserve existing working credentials.
 | apps/api/.env      | RESEND_API_KEY, EMAIL_FROM                                                       | Worker-only provider credentials and sender                                                                  |
 | apps/api/.env.test | TEST_DATABASE_URL                                                                | Dedicated database whose name ends in _test                                                                  |
 | apps/api/.env      | KAFKA_BROKERS, KAFKA_TOPIC, KAFKA_GROUP_ID, WORKER_CONCURRENCY                   | Optional overrides; local defaults and leases are documented in [async operations](docs/async-operations.md) |
+| apps/api/.env      | OUTBOX_RETENTION_HOURS=168                                                       | Hours to retain terminal `PUBLISHED` outbox rows (`0` disables pruning)                                      |
+| apps/api/.env      | NOTIFICATION_RATE_LIMIT_MAX=300, NOTIFICATION_RATE_LIMIT_WINDOW_MS=60000         | Per-organization `POST /api/v1/notifications` limit (`0` disables)                                           |
+| apps/api/.env      | TRUST_PROXY                                                                      | API defaults to `loopback, linklocal, uniquelocal`; web sets `1` on Railway (`TRUST_PROXY=1`)                |
+| apps/api/.env      | PROCESS_HEALTH_ENABLED                                                           | `true`/`false` to expose `/health` and `/ready` on `publisher`, `worker`, or `delivery-runtime`              |
 | apps/api/.env.test | TEST_KAFKA_BROKERS=127.0.0.1:19092                                               | Isolated real-broker tests                                                                                   |
 
 The frontend needs no secrets or .env file. It calls relative /api URLs through
@@ -213,6 +220,8 @@ $headers = @{
     'Idempotency-Key' = 'local-example-1'
 }
 Invoke-RestMethod "$base/health"
+Invoke-RestMethod "$base/ready"
+Invoke-RestMethod "$base/metrics"
 $body = @{
     recipient = 'your-verified-recipient@example.com'
     subject = 'Local test'
@@ -225,6 +234,17 @@ $created.data | Format-List
 Invoke-RestMethod "$base/api/v1/notifications/$($created.data.id)" -Headers $headers
 Invoke-RestMethod "$base/api/v1/notifications?page=1&limit=20&channel=EMAIL" -Headers $headers
 ```
+
+Operational endpoints on the API (`:3000` locally):
+
+- `GET /health` — liveness check (`{ status: "ok", service }`).
+- `GET /ready` — coalesced readiness probe (8s deadline) verifying migrated PostgreSQL tables (`api`), plus Kafka topic leaders and consumer membership (`publisher`/`worker`/`delivery-runtime`).
+- `GET /metrics` — Prometheus text exposition (`notifyflow_http_requests_total`, `notifyflow_http_request_errors_total`, `notifyflow_notifications_total`, `notifyflow_delivery_attempts_total`, `notifyflow_outbox_pending_total`, `notifyflow_outbox_oldest_pending_age_seconds`, `notifyflow_dead_letter_events_total`, `notifyflow_retry_events_total`) with a 5-second DB cache, request coalescing, and 4-second query timeout.
+- `POST /api/v1/notifications/:id/reconcile` — admin-only (CSRF + `X-Organization-Id`) endpoint to record a verified `SENT` or `FAILED` outcome for an `UNKNOWN` notification without triggering a resend.
+
+Kafka topic bootstrap:
+
+- Auto-topic creation is disabled (`allowAutoTopicCreation: false`). Run `npm.cmd run kafka:topics` locally (or `node apps/api/dist/setup-kafka.js` in production) once the Kafka broker is healthy. `ensureMessagingTopics` is idempotent—it safely leaves existing topics intact and waits for partition leaders—and is kept out of `api` pre-deploy to avoid startup races before the broker is ready.
 
 POST returns HTTP 202 with PENDING after the notification and its outbox event commit.
 The API never calls Resend. Delivery happens in workers; the details page polls every two seconds while pending/processing, and history/dashboard have refresh controls.
@@ -288,9 +308,13 @@ data in the named volume; do not delete that volume to restart the application.
 The local application has one global administrator, asynchronous email delivery,
 bounded safe retries and no inbox-confirmation webhooks. There is no multi-user
 RBAC, Redis, user scheduling or automatic dead-letter replay.
+Rate limiters for login and notification creation are in-memory (single `api` replica).
 Stale PROCESSING jobs can retry only when the durable invocation marker proves
 the provider was not invoked. Other abandoned claims become UNKNOWN and require
-manual reconciliation. Legacy PENDING rows
+manual reconciliation (available in the notification details UI and via
+`POST /api/v1/notifications/:id/reconcile`). Non-retriable poison events are
+quarantined to the dead-letter topic without blocking partitions, and require
+manual operator inspection. Legacy PENDING rows
 without outbox events remain untouched. The single broker is a local setup,
 not a high-availability production cluster. See [async operations and recovery](docs/async-operations.md).
 

@@ -26,12 +26,14 @@ flowchart LR
 
 1. Node loads backend environment configuration and verifies the admin password
    hash and database connectivity before listening on 127.0.0.1.
-2. Express logs method/path/status/duration, sets safe response headers, and parses
-   bounded JSON. Headers, bodies and query strings are excluded from request logs.
+2. Express assigns or validates `X-Request-Id`, logs structured JSON (`requestId`, `method`, `path`, `statusCode`, `durationMs`), sets safe response headers, and parses bounded JSON. Headers, bodies and query strings are excluded from request logs.
+   `/health`, `/ready`, and `/metrics` (Prometheus exposition with a 5-second DB cache, request coalescing, and 4-second query timeout) expose process health and operational state.
 3. Authentication resolves either a persisted admin session or hashed API key.
    Browser mutations require the exact configured Origin and session CSRF token.
+   The production web gateway strips untrusted `x-forwarded-*` / `forwarded` headers and forwards a validated client IP (`TRUST_PROXY` + `isIP`), which the API accepts only from loopback/private-network proxies (`readTrustProxy`).
 4. Admin callers select an organization with X-Organization-Id. API-key callers
    derive it only from the key; a supplied organization header cannot override it.
+   `POST /api/v1/notifications` enforces per-organization rate limiting (`NOTIFICATION_RATE_LIMIT_MAX`, `NOTIFICATION_RATE_LIMIT_WINDOW_MS`).
 5. Controllers validate inputs with Zod. Services enforce use cases. Repositories
    scope every tenant read/write and use Prisma transactions/constraints.
 6. A short transaction commits the PENDING notification and a versioned outbox
@@ -42,12 +44,17 @@ flowchart LR
 8. A worker validates the event against the persisted outbox, atomically claims
    PENDING to PROCESSING and creates the next numbered attempt. It commits an
    invocation marker under the claim's ownership before provider I/O.
-9. A token-fenced transaction saves the attempt and terminal notification state;
+9. A token-fenced transaction saves the attempt and terminal notification state
+   (with bounded in-memory retries on transient `finish()` database errors while
+   `claim.token` remains valid, without re-invoking the provider);
    only then is Kafka's next offset committed. Confirmed transient rejections
-   atomically schedule a due outbox event instead. Busy duplicate events are not sent.
+   atomically schedule a due outbox event instead. Busy duplicate events back off
+   exponentially (`250ms`–`2s` with heartbeats) and are not sent.
 10. Startup/periodic scans safely recover uninvoked claims; possibly invoked
     expired claims become UNKNOWN without resend. Exhausted retries record FAILED
-    and a durable dead-letter event.
+    and a durable dead-letter event. Administrators can manually reconcile UNKNOWN
+    notifications (`POST /api/v1/notifications/:id/reconcile`), appending an
+    auditable `manual_reconcile` attempt without creating an outbox event.
     GET/status polling exposes the eventual persisted state to the dashboard.
 
 app.ts composes the app and accepts explicit test dependencies without opening a
@@ -142,7 +149,12 @@ JSON versioned payload, creation/publication times, publication status, lease
 ownership/expiry and publication-attempt count. A composite foreign key enforces
 that the event references the correct organization. A unique notification/event
 type/attempt constraint permits one event per delivery generation and a final
-dead-letter intent. The status/availableAt/time index supports due-event polling.
+dead-letter intent. Indexes on `(status, availableAt, createdAt)`,
+`(status, publishedAt)`, and `(eventType, attemptNumber)` support due-event
+polling, retention pruning, and `/metrics` queries. `runOutboxPublisher`
+periodically prunes `PUBLISHED` rows older than `OUTBOX_RETENTION_HOURS`
+(default `168` hours, `0` disables) when the parent notification is no longer
+`PENDING` or `PROCESSING`.
 No email content or credential is published to Kafka.
 Creation/outbox timestamps and worker claim times use the PostgreSQL clock so
 queue-delay measurements do not mix Windows and Docker VM clocks. Wall-clock
@@ -165,11 +177,21 @@ process. Different notifications in one organization need not be ordered.
 Worker claims lock the parent row and validate state, due time and event attempt
 generation, with an existing unique attempt-number constraint. The claim token
 fences invocation and completion updates. Already terminal events
-are acknowledged without another provider call. A busy event waits for completion
-or stale detection. Database errors leave offsets uncommitted; replay never calls
-the provider again for a PROCESSING row. Invalid events also remain unacknowledged
-and block the partition pending investigation. The exhaustion dead-letter topic
-is not a poison-message discard path.
+are acknowledged without another provider call. A busy event backs off (`250ms`–`2s`
+with heartbeats) waiting for completion or stale detection. Transient database or
+DLQ-publication errors leave offsets uncommitted; replay never calls the provider
+again for a PROCESSING row. Non-retriable poison/contract errors (`malformed-json`,
+`invalid-schema`, `unknown-event-type`, `unrecognized-event`, `identity-mismatch`,
+`invalid-attempt-generation`) are classified via `PoisonMessageError`, sanitized into a
+`notification.delivery.poison.v1` envelope (topic, partition, offset, timestamp,
+errorCategory, and UUID-validated identifiers only—never raw payloads or PII),
+published to `${KAFKA_TOPIC}.dead-letter`, and committed only after DLQ publication
+succeeds so a single malformed message never stalls a partition.
+
+Topic initialization (`ensureMessagingTopics` via `setup-kafka.js`) is idempotent:
+it creates missing topics with 6 partitions and waits for partition leaders without
+altering existing topics. Keeping it as an explicit post-broker step (rather than
+inside `api` pre-deploy) avoids startup races before the broker is reachable.
 
 A startup/5-second scan locks at most 25 expired claims using SKIP LOCKED. A null
 providerStartedAt marker proves no invocation was permitted: it records the failed
@@ -200,8 +222,8 @@ The API remains available during Kafka/provider outages while PostgreSQL is
 healthy; eventual delivery requires publisher and worker processes to run.
 The outbox adds writes, polling and retention overhead; Kafka adds partitions,
 offsets and operational cost. Single-node local Kafka is not high availability.
-Future work includes production security/replication, retention/lag monitoring,
-reconciliation tooling, global provider rate limiting and safe administrative replay.
+Future work includes multi-replica distributed rate limiting, HA Kafka replication,
+global provider rate limiting, and safe administrative dead-letter replay.
 
 See [ADR 004](decisions/004-kafka-async-delivery.md) for alternatives and delivery
 guarantees, [operations](async-operations.md) for startup/recovery, and the
