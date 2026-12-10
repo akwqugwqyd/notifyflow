@@ -1,8 +1,10 @@
 # NotifyFlow
 
-NotifyFlow is a locally runnable transactional email MVP. External applications
-use organization API keys; administrators use a React dashboard to send emails,
-inspect attempts, manage organizations, templates and credentials.
+**Distributed transactional email notification platform** built with a transactional outbox, Apache Kafka delivery pipeline, claim-token fencing, idempotent retries, poison-message quarantine, and an operations console.
+
+External applications authenticate with organization-scoped API keys; operators use the React dashboard to manage organizations, templates, API keys, delivery attempts, and `UNKNOWN`-outcome reconciliation.
+
+![NotifyFlow Operations Console](apps/web/public/images/workspace-preview.png)
 
 ## Features and stack
 
